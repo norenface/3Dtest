@@ -8,7 +8,7 @@ import { Input } from './input.js';
 import * as Store from './storage.js';
 import { normalizeStones, addStone, mergeStones, stoneCount, stoneValue, bestGrade, stoneText, stoneGradeFor } from './stones.js';
 import { openHub, hubClockChanged } from './hub.js';
-import { makeViewmodel, makeMonster, makeEssenceOrb, makeMagicStone, makePortal, flatMat } from './models.js';
+import { makeViewmodel, setViewWeapon, makeMonster, makeEssenceOrb, makeMagicStone, makePortal, flatMat } from './models.js';
 import { GENERATORS } from './mapgen.js';
 import { texture, texturedMat, repeatSideUV, roughBox, setBumpEnabled, registerBump } from './textures.js';
 import { decorate, buildSkyDome, buildSpire } from './decor.js';
@@ -132,32 +132,35 @@ function computeStats() {
   }
   // 効果の一覧：パッシブ（種族・精髄）と身に着けている装身具
   const accessories = (save.equipped ?? []).filter(id => D.ACCESSORIES[id]);
-  const effects = [...passives.map(p => D.PASSIVES[p]), ...accessories.map(id => D.ACCESSORIES[id])].filter(Boolean);
+  // 武器・防具：種類ごとの強さと特殊効果（特殊効果はパッシブと同じ書き方）
+  const weapon = D.WEAPONS[save.weapon] ?? D.WEAPONS.iron_sword;
+  const armor = D.ARMORS[save.armor] ?? D.ARMORS.rough_fur;
+  const wt = D.WEAPON_TYPES[weapon.type];
+  const effects = [...passives.map(p => D.PASSIVES[p]), ...accessories.map(id => D.ACCESSORIES[id]), weapon, armor].filter(Boolean);
   const mult = (key, field) => effects.reduce((m, e) => m * (e[field] ?? 1), 1);
   const extra = (field) => effects.reduce((s, e) => s + (e[field] ?? 0), 0);
   const has = field => effects.some(e => e[field]);
-  const weapon = D.HUB.weapons[save.weaponLevel] ?? D.HUB.weapons[0];
-  const armor = D.HUB.armors[save.armorLevel] ?? D.HUB.armors[0];
   return {
-    race, stats, passives, weapon, armor, accessories,
+    race, stats, passives, weapon, armor, accessories, weaponType: wt,
     capacity: D.soulCapacity(save), used,
-    maxHp: Math.round((F.hpBase + stats.VIT * F.hpPerVIT + armor.hpBonus + craftBonus('hp') + extra('hpFlat')) * mult('', 'hpMultiplier')),
+    maxHp: Math.round((F.hpBase + stats.VIT * F.hpPerVIT + armor.hp + craftBonus('hp') + extra('hpFlat')) * mult('', 'hpMultiplier')),
     maxStamina: Math.round(F.staminaBase + stats.VIT * F.staminaPerVIT + stats.AGI * F.staminaPerAGI),
-    attack: stats.STR * F.attackPerSTR + weapon.attackBonus + craftBonus('attack') + extra('attackFlat'),
+    attack: stats.STR * F.attackPerSTR + weapon.attack + craftBonus('attack') + extra('attackFlat'),
     level: lv,
     moveSpeed: (F.moveSpeedBase + stats.AGI * F.moveSpeedPerAGI) * mult('', 'moveSpeedMultiplier'),
-    meleeMultiplier: mult('', 'meleeDamageMultiplier'),
-    damageTakenMultiplier: mult('', 'damageTakenMultiplier') * armor.damageTakenMultiplier,
+    meleeMultiplier: mult('', 'meleeDamageMultiplier') * wt.mult,
+    damageTakenMultiplier: mult('', 'damageTakenMultiplier') * armor.guard,
     flinchMultiplier: mult('', 'flinchMultiplier'),
     extraStones: extra('extraStones'),
     staminaRegen: mult('', 'staminaRegenMultiplier'),
-    crit: 0.08 + extra('critBonus'),
+    crit: 0.08 + extra('critBonus') + (wt.crit ?? 0),
     lifeSteal: extra('lifeSteal'),
     hpRegen: extra('hpRegen'),
-    reach: extra('reach'),
-    attackSpeed: mult('', 'attackSpeed'),
+    reach: extra('reach') + wt.reach,
+    arc: wt.arc,
+    attackSpeed: mult('', 'attackSpeed') * wt.speed,
     lowHpDamage: mult('', 'lowHpDamage'),
-    poiseDamage: mult('', 'poiseDamage'),
+    poiseDamage: mult('', 'poiseDamage') * (wt.poise ?? 1),
     pierce: extra('pierce'),
     ghostTouch: has('ghostTouch'),
     coldResist: has('coldResist'), heatResist: has('heatResist'), curseResist: has('curseResist'), windResist: has('windResist'),
@@ -1004,6 +1007,7 @@ const player = {
 function refreshStats(keepRatio = true) {
   const before = player.st;
   player.st = computeStats();
+  if (player.viewWeapon !== save.weapon) { player.viewWeapon = save.weapon; setViewWeapon(player.viewmodel, player.st.weapon); }
   if (keepRatio && before) {
     player.hp = Math.min(player.st.maxHp, player.hp * player.st.maxHp / before.maxHp);
     player.stamina = Math.min(player.st.maxStamina, player.stamina * player.st.maxStamina / before.maxStamina);
@@ -1273,7 +1277,7 @@ function resolvePlayerHit() {
   const fx = -Math.sin(player.facing), fz = -Math.cos(player.facing);
   const sk = player.attackKind === 'skill' ? player.attackSkill : null;
   const range = (sk ? sk.range : F.attackRange) + player.st.reach;
-  const cosArc = Math.cos(THREE.MathUtils.degToRad((sk ? sk.arcDeg : F.attackArcDeg) / 2));
+  const cosArc = Math.cos(THREE.MathUtils.degToRad((sk ? sk.arcDeg : player.st.arc ?? F.attackArcDeg) / 2));
   const skillMult = sk ? sk.damageMultiplier : 1;
   let hits = 0;
   for (const m of world.monsters) {
@@ -1614,6 +1618,16 @@ function openChest(l) {
   if (Math.random() < C.hiPotion) placeLoot(P.x - 0.8, P.z, 'item', 'hiPotion');
   for (const [id, ch] of C.mats) if (Math.random() < ch * (1 + depth * 0.15)) placeLoot(P.x + (Math.random() - 0.5) * 1.6, P.z + 0.9, 'mat', id);
   if ((Math.random() < C.accessory || world.forceLoot) && dropAccessory(P.x, P.z - 0.9)) got.push('何かが光っている……');
+  // 設計図：まだ解禁していない装備の作り方（解禁の条件を満たしていなくても作れるようになる）
+  if (Math.random() < C.blueprint || world.forceLoot) {
+    const locked = Object.entries({ ...D.WEAPONS, ...D.ARMORS }).filter(([id, g]) => g.recipe && !save.recipes?.[id]).map(([id]) => id);
+    if (locked.length) {
+      const id = locked[Math.floor(Math.random() * locked.length)];
+      save.recipes ??= {}; save.recipes[id] = true;
+      got.push(`設計図「${(D.WEAPONS[id] ?? D.ARMORS[id]).name}」`);
+      log(`${(D.WEAPONS[id] ?? D.ARMORS[id]).name}の設計図を見つけた！ 拠点の鍛冶場で作れるようになった。`);
+    }
+  }
   save.chests = (save.chests ?? 0) + 1;
   burst(new THREE.Vector3(P.x, 0.8, P.z), 0xffd860, 40, 3, 4);
   achievementCheck();

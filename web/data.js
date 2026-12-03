@@ -734,17 +734,6 @@ export const HUB = {
   // 迷宮から地上へ戻る手段は「階層の閉鎖」「力尽きる（出発前に戻る）」と、この巻物のような特殊な効果だけ
   returnScroll: { name: '帰還の巻物', description: '迷宮の中で読むと、その場から地上へ帰還できる（魔石は持ち帰れる）。近くに魔物がいると読めない。', price: 250, max: 1,
     inShop: false },   // いまは商店で売っていない（入手方法は今後追加）
-  // 装備：level 0 が初期装備。購入すると次の段階へ強化される
-  weapons: [
-    { name: '鉄の大剣', price: 0, attackBonus: 0 },
-    { name: '鋼の大剣', price: 120, attackBonus: 6 },
-    { name: '業物の大剣', price: 320, attackBonus: 14 },
-  ],
-  armors: [
-    { name: '粗末な毛皮', price: 0, hpBonus: 0, damageTakenMultiplier: 1 },
-    { name: '革の鎧', price: 100, hpBonus: 20, damageTakenMultiplier: 0.92 },
-    { name: '鎖帷子', price: 280, hpBonus: 45, damageTakenMultiplier: 0.85 },
-  ],
 };
 
 // ------------------------------------------------------------------ 初期セーブデータ
@@ -1126,20 +1115,6 @@ export const CHEST = {
 };
 
 // ------------------------------------------------------------------ 装備・道具の追加
-HUB.weapons.push(
-  { name: '黒鋼の大剣', price: 800, attackBonus: 26, needDepth: 3 },
-  { name: 'ミスリルの大剣', price: 1800, attackBonus: 42, needDepth: 4 },
-  { name: '竜骨の大剣', price: 4000, attackBonus: 62, needDepth: 5 },
-  { name: '精霊銀の大剣', price: 9000, attackBonus: 88, needDepth: 6 },
-  { name: '星鉄の大剣', price: 20000, attackBonus: 120, needDepth: 7 },
-);
-HUB.armors.push(
-  { name: '鱗の鎧', price: 750, hpBonus: 80, damageTakenMultiplier: 0.8, needDepth: 3 },
-  { name: '板金鎧', price: 1700, hpBonus: 125, damageTakenMultiplier: 0.76, needDepth: 4 },
-  { name: 'ミスリルの鎖鎧', price: 3800, hpBonus: 180, damageTakenMultiplier: 0.72, needDepth: 5 },
-  { name: '竜鱗の鎧', price: 8500, hpBonus: 250, damageTakenMultiplier: 0.68, needDepth: 6 },
-  { name: '星鋼の鎧', price: 19000, hpBonus: 340, damageTakenMultiplier: 0.64, needDepth: 7 },
-);
 Object.assign(HUB, {
   hiPotion: { name: '上級回復薬', description: '最大 HP をすべて回復する。回復薬を切らしたときに使う。', price: 150, heal: 1.0, max: 2, needDepth: 3 },
   // 危険な場所の対策の道具（危険な場所に入ると自動で使い、その中にいる間 hours 時間（ゲーム内）効く）
@@ -1287,8 +1262,11 @@ export function achievementValue(s, a) {
     case 'level': return s.level ?? 1;
     case 'crafts': return s.crafts ?? 0;
     case 'runs': return s.runs ?? 0;
-    case 'weapon': return s.weaponLevel ?? 0;
-    case 'armor': return s.armorLevel ?? 0;
+    case 'weapons': return (s.weapons ?? []).length;
+    case 'armors': return (s.armors ?? []).length;
+    case 'forged': return s.forged ?? 0;
+    case 'recipes': return Object.keys(s.recipes ?? {}).length;
+    case 'legend': return (s.weapons ?? []).includes('sky_hammer') || (s.armors ?? []).includes('dragon_king_armor') ? 1 : 0;
     case 'accessories': return (s.accessories ?? []).length;
     case 'lore': return (s.lore ?? []).length;
     default: return 0;
@@ -1315,3 +1293,124 @@ export function soulCapacity(s) {
     .reduce((n, e) => n + (e?.capacityBonus ?? 0), 0);
   return race.soulCapacity + Math.floor(((s.level ?? 1) - 1) / SOUL.capacityEvery) + bonus;
 }
+
+// ====================================================================== 武器・防具（種類を集めて付け替える）
+// 武器の型：攻撃の倍率（mult）・攻撃の間隔（speed：大きいほど遅い）・届く距離（reach m）・攻撃の幅（arc °）・体勢を崩す力（poise）・会心（crit）
+export const WEAPON_TYPES = {
+  greatsword: { name: '大剣', mult: 1.0, speed: 1.0, reach: 0, arc: 110, desc: '扱いやすい標準の型。' },
+  axe: { name: '大斧', mult: 1.18, speed: 1.2, reach: 0.1, arc: 140, poise: 1.3, desc: '重く遅いが、広く薙ぎ払い体勢を崩しやすい。' },
+  hammer: { name: '戦槌', mult: 1.35, speed: 1.4, reach: -0.1, arc: 90, poise: 1.9, desc: 'とても遅いが一撃が重く、体勢を大きく崩す。' },
+  spear: { name: '長槍', mult: 0.92, speed: 0.95, reach: 1.0, arc: 45, desc: '狭いが遠くまで届く。間合いの外から突ける。' },
+  sabre: { name: '曲刀', mult: 0.72, speed: 0.65, reach: -0.2, arc: 120, crit: 0.05, desc: '軽く速い。手数と会心で押す。' },
+};
+// 武器：attack 攻撃力の加算 / 特殊効果はパッシブと同じ書き方（critBonus・lifeSteal・pierce・ghostTouch・coldResist など）
+//  入手：price があれば商店（needDepth に到達すると並ぶ）。recipe があれば鍛冶場で作る
+//  recipe: { mats: 渡す素材, gold: 手間賃, unlock: 解禁の条件（deepest 到達した深さ / kills 魔物と数 / riftClears）, price: 設計図の代金 }
+//  解禁の条件を満たしたうえで設計図の代金を払うと、その装備を作れるようになる（亀裂の宝箱で設計図が見つかることもある）
+const W = (name, type, attack, o = {}) => ({ name, type, attack, ...o });
+export const WEAPONS = {
+  // ---- 浅い層
+  iron_sword: W('鉄の大剣', 'greatsword', 0, { desc: '旅立ちのときから使っている大剣。' }),
+  steel_sword: W('鋼の大剣', 'greatsword', 6, { price: 120 }),
+  iron_axe: W('鉄の大斧', 'axe', 5, { price: 150 }),
+  iron_hammer: W('鉄の戦槌', 'hammer', 6, { price: 180 }),
+  hunting_spear: W('狩猟の長槍', 'spear', 4, { price: 140 }),
+  bone_cleaver: W('骨の曲刀', 'sabre', 4, { recipe: { mats: { bone_shard: 6, beast_fang: 3 }, gold: 40, price: 0 }, desc: '骨を削り出した軽い刀。' }),
+  fang_axe: W('牙の大斧', 'axe', 11, { critBonus: 0.04, recipe: { mats: { beast_fang: 8, hard_bark: 2, ore_chunk: 2 }, gold: 120, price: 150, unlock: { kills: 'giant_wolf', count: 5 } }, desc: '大牙を刃に埋めた斧。会心 +4%。' }),
+  // ---- 第2〜3層
+  fine_sword: W('業物の大剣', 'greatsword', 14, { price: 320, needDepth: 2 }),
+  war_axe: W('戦斧', 'axe', 14, { price: 380, needDepth: 2 }),
+  spiked_hammer: W('棘の戦槌', 'hammer', 16, { price: 420, needDepth: 2 }),
+  knight_spear: W('騎兵の長槍', 'spear', 12, { price: 360, needDepth: 2 }),
+  twin_sabre: W('双刃の曲刀', 'sabre', 10, { price: 350, needDepth: 2, critBonus: 0.05, desc: '会心 +5%。' }),
+  veteran_greatsword: W('歴戦の大剣', 'greatsword', 22, { recipe: { mats: { veteran_blade: 2, ore_chunk: 4 }, gold: 200, price: 200, unlock: { deepest: 2 } }, desc: '略奪者の鋼剣を打ち直した大剣。' }),
+  bark_maul: W('古樹の大槌', 'hammer', 20, { poiseDamage: 1.2, recipe: { mats: { hard_bark: 8, tree_sap: 4, stone_core: 2 }, gold: 250, price: 250, unlock: { deepest: 3 } }, desc: '硬い樹皮を幾重にも巻いた槌。体勢崩し +20%。' }),
+  spirit_sabre: W('霊刃の曲刀', 'sabre', 16, { ghostTouch: true, recipe: { mats: { spirit_shard: 4, spirit_dust: 6, ore_chunk: 4 }, gold: 300, price: 300, unlock: { kills: 'wraith', count: 10 } }, desc: '霊体も斬れる。' }),
+  orc_cleaver: W('オークの首斬り斧', 'axe', 24, { lowHpDamage: 1.25, recipe: { mats: { orc_trophy: 6, rusty_blade: 4 }, gold: 300, price: 300, unlock: { kills: 'orc_warrior', count: 20 } }, desc: 'HP 30% 以下で与ダメージ +25%。' }),
+  // ---- 第3〜4層
+  blacksteel_sword: W('黒鋼の大剣', 'greatsword', 26, { price: 800, needDepth: 3 }),
+  heavy_glaive: W('重薙刀', 'spear', 24, { price: 900, needDepth: 3, poiseDamage: 1.2, desc: '体勢崩し +20%。' }),
+  master_greatsword: W('名工の大剣', 'greatsword', 34, { critBonus: 0.05, recipe: { mats: { master_blade: 1, veteran_blade: 1, ore_chunk: 6 }, gold: 600, price: 600, unlock: { deepest: 3 } }, desc: '名工の魔剣を芯にした大剣。会心 +5%。' }),
+  frost_axe: W('氷牙の大斧', 'axe', 38, { coldResist: true, recipe: { mats: { ice_fang: 6, frost_crystal: 6, ore_chunk: 4 }, gold: 800, price: 700, unlock: { deepest: 4 } }, desc: '持つ者を寒さから守る。' }),
+  frost_spear: W('霜の長槍', 'spear', 34, { critBonus: 0.05, recipe: { mats: { frost_crystal: 8, ice_fang: 3 }, gold: 700, price: 600, unlock: { kills: 'frost_wolf', count: 15 } }, desc: '会心 +5%。' }),
+  mithril_sword: W('ミスリルの大剣', 'greatsword', 42, { price: 1800, needDepth: 4 }),
+  mithril_sabre: W('ミスリルの曲刀', 'sabre', 32, { price: 1900, needDepth: 4, critBonus: 0.06, desc: '会心 +6%。' }),
+  // ---- 第5層
+  magma_hammer: W('溶岩の戦槌', 'hammer', 60, { heatResist: true, recipe: { mats: { magma_core: 6, salamander_scale: 4, stone_core: 6 }, gold: 1800, price: 1500, unlock: { deepest: 5 } }, desc: '熱に強くなる。' }),
+  salamander_sabre: W('火蜥蜴の曲刀', 'sabre', 46, { critBonus: 0.08, recipe: { mats: { salamander_scale: 8, magma_core: 2 }, gold: 1500, price: 1200, unlock: { kills: 'salamander', count: 20 } }, desc: '会心 +8%。' }),
+  dragonbone_sword: W('竜骨の大剣', 'greatsword', 62, { price: 4000, needDepth: 5 }),
+  // ---- 第6層
+  knight_lance: W('堕ちた騎士の槍', 'spear', 70, { pierce: 8, recipe: { mats: { knight_crest: 6, cursed_bone: 6 }, gold: 3500, price: 3000, unlock: { deepest: 6 } }, desc: '敵の防御を 8 無視する。' }),
+  soul_reaper: W('魂刈りの大斧', 'axe', 86, { lifeSteal: 0.04, ghostTouch: true, recipe: { mats: { cursed_bone: 10, spirit_shard: 6, knight_crest: 2 }, gold: 4500, price: 4000, unlock: { kills: 'lich', count: 10 } }, desc: '吸血 4%・霊体も斬れる。' }),
+  spiritsilver_sword: W('精霊銀の大剣', 'greatsword', 88, { price: 9000, needDepth: 6 }),
+  holy_sword: W('聖銀の大剣', 'greatsword', 95, { curseResist: true, ghostTouch: true, recipe: { mats: { knight_crest: 8, spirit_shard: 8, star_iron: 1 }, gold: 6000, price: 5000, unlock: { riftClears: 10 } }, desc: '呪いを退け、霊体も斬れる。' }),
+  // ---- 第7層
+  storm_spear: W('嵐の長槍', 'spear', 105, { moveSpeedMultiplier: 1.08, recipe: { mats: { storm_crystal: 8, griffon_feather: 6 }, gold: 9000, price: 8000, unlock: { deepest: 7 } }, desc: '移動速度 +8%。' }),
+  griffon_sabre: W('天翼の曲刀', 'sabre', 92, { critBonus: 0.1, windResist: true, recipe: { mats: { griffon_feather: 10, storm_crystal: 4 }, gold: 8000, price: 7000, unlock: { kills: 'griffon', count: 5 } }, desc: '会心 +10%・突風に押されない。' }),
+  stariron_sword: W('星鉄の大剣', 'greatsword', 120, { recipe: { mats: { star_iron: 4, storm_crystal: 4, dragon_scale: 1 }, gold: 15000, price: 12000, unlock: { deepest: 7 } }, desc: '星から落ちた鉄で鍛えた大剣。' }),
+  dragon_slayer: W('竜殺しの大剣', 'greatsword', 140, { critBonus: 0.06, heatResist: true, recipe: { mats: { dragon_scale: 4, star_iron: 3, magma_core: 6 }, gold: 25000, price: 15000, unlock: { kills: 'lava_drake', count: 1 } }, desc: '会心 +6%・熱に強くなる。' }),
+  sky_hammer: W('天雷の戦槌', 'hammer', 160, { pierce: 10, recipe: { mats: { storm_crystal: 10, star_iron: 3, dragon_scale: 2 }, gold: 30000, price: 20000, unlock: { kills: 'sky_dragon', count: 1 } }, desc: '天竜を討った者だけが作れる。防御を 10 無視する。' }),
+};
+// 防具：hp 最大HP の加算 / guard 受けるダメージの倍率 / 特殊効果（moveSpeedMultiplier・staminaRegenMultiplier・flinchMultiplier・各耐性など）
+const A = (name, hp, guard, o = {}) => ({ name, hp, guard, ...o });
+export const ARMORS = {
+  rough_fur: A('粗末な毛皮', 0, 1, { desc: '旅立ちのときから着ている毛皮。' }),
+  leather: A('革の鎧', 20, 0.92, { price: 100 }),
+  chain: A('鎖帷子', 45, 0.85, { price: 280, moveSpeedMultiplier: 0.97 }),
+  beast_coat: A('獣王の毛皮', 30, 0.9, { moveSpeedMultiplier: 1.05, staminaRegenMultiplier: 1.15, recipe: { mats: { fine_hide: 4, beast_hide: 6 }, gold: 120, price: 120 }, desc: '軽い。移動 +5%・スタミナ回復 +15%。' }),
+  bone_armor: A('骨の鎧', 40, 0.88, { flinchMultiplier: 0.8, recipe: { mats: { bone_shard: 12, cursed_cloth: 3 }, gold: 150, price: 150, unlock: { deepest: 2 } }, desc: '怯みにくい。' }),
+  shell_armor: A('甲殻の鎧', 90, 0.78, { moveSpeedMultiplier: 0.95, recipe: { mats: { shell_plate: 6, sand_crystal: 4 }, gold: 400, price: 400, unlock: { kills: 'sandworm', count: 10 } }, desc: '硬いが重い。' }),
+  veteran_mail: A('歴戦の鎖鎧', 95, 0.8, { recipe: { mats: { veteran_mail: 2, beast_hide: 4 }, gold: 300, price: 300, unlock: { deepest: 2 } } }),
+  scale: A('鱗の鎧', 80, 0.8, { price: 750, needDepth: 3 }),
+  master_plate: A('名工の重鎧', 140, 0.74, { moveSpeedMultiplier: 0.94, recipe: { mats: { master_armor: 1, veteran_mail: 1, ore_chunk: 6 }, gold: 800, price: 700, unlock: { deepest: 3 } } }),
+  plate: A('板金鎧', 125, 0.76, { price: 1700, needDepth: 4, moveSpeedMultiplier: 0.95 }),
+  frost_fur: A('氷原の毛皮鎧', 130, 0.78, { coldResist: true, recipe: { mats: { frost_crystal: 6, beast_hide: 8, ice_fang: 2 }, gold: 1000, price: 800, unlock: { deepest: 4 } }, desc: '寒さに強くなる。' }),
+  mithril_chain: A('ミスリルの鎖鎧', 180, 0.72, { price: 3800, needDepth: 5 }),
+  salamander_mail: A('火蜥蜴の鱗鎧', 190, 0.72, { heatResist: true, recipe: { mats: { salamander_scale: 8, magma_core: 3 }, gold: 2200, price: 1800, unlock: { deepest: 5 } }, desc: '熱に強くなる。' }),
+  knight_armor: A('騎士の甲冑', 240, 0.68, { moveSpeedMultiplier: 0.93, flinchMultiplier: 0.6, recipe: { mats: { knight_crest: 8, cursed_bone: 6 }, gold: 4000, price: 3500, unlock: { deepest: 6 } }, desc: '重いが怯みにくい。' }),
+  dragon_armor: A('竜鱗の鎧', 250, 0.68, { price: 8500, needDepth: 6 }),
+  holy_vestment: A('聖騎士の鎧', 230, 0.7, { curseResist: true, hpRegen: 0.002, recipe: { mats: { knight_crest: 6, spirit_shard: 10, star_iron: 1 }, gold: 5000, price: 4500, unlock: { riftClears: 10 } }, desc: '呪いを退け、少しずつ傷が癒える。' }),
+  sky_mail: A('天翼の軽鎧', 220, 0.74, { moveSpeedMultiplier: 1.08, windResist: true, recipe: { mats: { griffon_feather: 10, storm_crystal: 4 }, gold: 8000, price: 7000, unlock: { deepest: 7 } }, desc: '軽い。移動 +8%・突風に押されない。' }),
+  star_armor: A('星鋼の鎧', 340, 0.64, { recipe: { mats: { star_iron: 4, dragon_scale: 2 }, gold: 18000, price: 14000, unlock: { deepest: 7 } } }),
+  dragon_king_armor: A('竜王の鎧', 400, 0.6, { heatResist: true, hpMultiplier: 1.1, recipe: { mats: { dragon_scale: 6, star_iron: 3 }, gold: 30000, price: 20000, unlock: { kills: 'sky_dragon', count: 1 } }, desc: '天竜の鱗の鎧。最大HP +10%・熱に強くなる。' }),
+};
+// 装備の一覧（種類ごと）
+export const GEAR = { weapon: WEAPONS, armor: ARMORS };
+// 設計図（レシピ）の解禁の条件を満たしているか
+export function recipeUnlockable(s, r) {
+  const u = r.unlock;
+  if (!u) return { ok: true };
+  if (u.deepest) return (s.deepest ?? 1) >= u.deepest ? { ok: true } : { ok: false, text: `第${u.deepest}層に到達する` };
+  if (u.kills) { const n = s.kills?.[u.kills] ?? 0; return n >= u.count ? { ok: true } : { ok: false, text: `${MONSTERS[u.kills].name}を ${u.count} 体倒す（${n}/${u.count}）` }; }
+  if (u.riftClears) { const n = s.riftClears ?? 0; return n >= u.riftClears ? { ok: true } : { ok: false, text: `次元の亀裂を ${u.riftClears} 回踏破する（${n}/${u.riftClears}）` }; }
+  return { ok: true };
+}
+// 古いセーブ（武器・防具の段階）を、種類の持ち物に読み替える
+const OLD_WEAPONS = ['iron_sword', 'steel_sword', 'fine_sword', 'blacksteel_sword', 'mithril_sword', 'dragonbone_sword', 'spiritsilver_sword', 'stariron_sword'];
+const OLD_ARMORS = ['rough_fur', 'leather', 'chain', 'scale', 'plate', 'mithril_chain', 'dragon_armor', 'star_armor'];
+export function migrateGear(s) {
+  if (s.weaponLevel !== undefined || !s.weapons?.length) { const lv = s.weaponLevel ?? 0; s.weapons = OLD_WEAPONS.slice(0, lv + 1); s.weapon = OLD_WEAPONS[lv] ?? 'iron_sword'; }
+  if (s.armorLevel !== undefined || !s.armors?.length) { const lv = s.armorLevel ?? 0; s.armors = OLD_ARMORS.slice(0, lv + 1); s.armor = OLD_ARMORS[lv] ?? 'rough_fur'; }
+  if (!WEAPONS[s.weapon]) s.weapon = 'iron_sword';
+  if (!ARMORS[s.armor]) s.armor = 'rough_fur';
+  s.recipes ??= {};
+  delete s.weaponLevel; delete s.armorLevel;
+  return s;
+}
+Object.assign(NEW_GAME, { weapons: ['iron_sword'], weapon: 'iron_sword', armors: ['rough_fur'], armor: 'rough_fur', recipes: {}, forged: 0 });
+delete NEW_GAME.weaponLevel; delete NEW_GAME.armorLevel;
+// 宝箱から設計図が見つかる確率
+CHEST.blueprint = 0.15;
+// 装備の実績（段階の代わりに、集めた数・作った数）
+for (const a of ACHIEVEMENTS) {
+  if (a.id === 'weapon4') Object.assign(a, { name: '武器集め', desc: '武器を 5 種類集める', type: 'weapons', n: 5, reward: 300 });
+  if (a.id === 'weapon8') Object.assign(a, { name: '武器庫の主', desc: '武器を 20 種類集める', type: 'weapons', n: 20, reward: 8000 });
+  if (a.id === 'armor4') Object.assign(a, { name: '衣装持ち', desc: '防具を 5 種類集める', type: 'armors', n: 5, reward: 300 });
+  if (a.id === 'armor8') Object.assign(a, { name: '鎧の蒐集家', desc: '防具を 12 種類集める', type: 'armors', n: 12, reward: 6000 });
+}
+ACHIEVEMENTS.push(
+  { id: 'forge1', name: '初めての鍛冶', desc: '鍛冶場で装備を 1 つ作る', type: 'forged', n: 1, reward: 100 },
+  { id: 'forge10', name: '鍛冶の常連', desc: '鍛冶場で装備を 10 個作る', type: 'forged', n: 10, reward: 2000 },
+  { id: 'recipe10', name: '設計図集め', desc: '設計図を 10 枚解禁する', type: 'recipes', n: 10, reward: 1500 },
+  { id: 'legend', name: '伝説の武具', desc: '天雷の戦槌か竜王の鎧を作る', type: 'legend', n: 1, reward: 30000 },
+);

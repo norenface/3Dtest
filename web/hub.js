@@ -12,6 +12,7 @@ const TABS = [
   ['sell', '換金'],
   ['shop', '商店'],
   ['craft', '工房'],
+  ['forge', '鍛冶場'],
   ['gear', '装備'],
   ['essence', '精髄'],
   ['feats', '功績'],
@@ -26,6 +27,22 @@ let readingLore = null;
 // 道具（買う・作る・持てる数）。key：セーブの所持数の名前
 const ITEMS = { potion: 'potions', torch: 'torches', hiPotion: 'hiPotions', warmDrink: 'warmDrink', fireSalve: 'fireSalve', holyWater: 'holyWater' };
 const reached = (s, x) => (s.deepest ?? 1) >= (x?.needDepth ?? 0);
+let gearKind = 'weapon';   // 商店・装備・鍛冶場で見ている種類（weapon 武器 / armor 防具）
+const PERCENT = v => `${Math.round(v * 100)}%`;
+// 装備の性能の説明（武器：型・攻撃力 / 防具：最大HP・軽減）と特殊効果
+function gearStats(kind, g) {
+  if (kind === 'weapon') {
+    const t = D.WEAPON_TYPES[g.type];
+    return `${t.name}・攻撃力 +${g.attack}${g.desc ? `／${g.desc}` : ''}`;
+  }
+  return `最大HP +${g.hp}・受けるダメージ ${Math.round((1 - g.guard) * 100)}% 減${g.moveSpeedMultiplier && g.moveSpeedMultiplier < 1 ? `・移動 ${Math.round((g.moveSpeedMultiplier - 1) * 100)}%` : ''}${g.desc ? `／${g.desc}` : ''}`;
+}
+function kindSwitch() {
+  return `<div class="row" style="gap:6px;margin:6px 0 4px">
+    <button class="btn small ${gearKind === 'weapon' ? 'primary' : ''}" data-act="gearKind" data-arg="weapon">武器</button>
+    <button class="btn small ${gearKind === 'armor' ? 'primary' : ''}" data-act="gearKind" data-arg="armor">防具</button></div>`;
+}
+const ownedKey = kind => kind === 'weapon' ? 'weapons' : 'armors';
 
 export function openHub(context, message = '') {
   ctx = context;
@@ -153,8 +170,6 @@ function renderTab(s) {
   }
   if (tab === 'shop') {
     const H = D.HUB;
-    const w = H.weapons, a = H.armors;
-    const nextW = w[s.weaponLevel + 1], nextA = a[s.armorLevel + 1];
     const row = (title, desc, price, act, can, label = '買う') => `
       <div class="shop-row">
         <div><div>${title}</div><div class="muted">${desc}</div></div>
@@ -167,12 +182,16 @@ function renderTab(s) {
         s.gold >= H.torch.price && s.torches < H.torch.max)}
       ${['hiPotion', 'warmDrink', 'fireSalve', 'holyWater'].filter(k => reached(s, H[k])).map(k => row(`${H[k].name}（所持 ${s[ITEMS[k]] ?? 0}/${H[k].max}）`, H[k].description, H[k].price,
         'buyItem', s.gold >= H[k].price && (s[ITEMS[k]] ?? 0) < H[k].max).replace('data-act="buyItem"', `data-act="buyItem" data-arg="${k}"`)).join('')}
-      ${nextW
-        ? row(`武器：${w[s.weaponLevel].name} → ${nextW.name}`, `攻撃力 +${nextW.attackBonus}（現在 +${w[s.weaponLevel].attackBonus}）${reached(s, nextW) ? '' : `／第${nextW.needDepth}層に到達すると買える`}`, nextW.price, 'buyWeapon', s.gold >= nextW.price && reached(s, nextW), '強化')
-        : row(`武器：${w[s.weaponLevel].name}`, 'これ以上は強化できない。', null, 'none', false, '最大')}
-      ${nextA
-        ? row(`防具：${a[s.armorLevel].name} → ${nextA.name}`, `最大HP +${nextA.hpBonus}、受けるダメージ ${Math.round((1 - nextA.damageTakenMultiplier) * 100)}% 減${reached(s, nextA) ? '' : `／第${nextA.needDepth}層に到達すると買える`}`, nextA.price, 'buyArmor', s.gold >= nextA.price && reached(s, nextA), '強化')
-        : row(`防具：${a[s.armorLevel].name}`, 'これ以上は強化できない。', null, 'none', false, '最大')}
+      <h3 style="margin:14px 0 4px">武器・防具</h3>
+      ${kindSwitch()}
+      ${(() => {
+        const list = Object.entries(D.GEAR[gearKind]).filter(([id, g]) => g.price && !(s[ownedKey(gearKind)] ?? []).includes(id));
+        const shown = list.filter(([, g]) => reached(s, g));
+        const later = list.length - shown.length;
+        return shown.map(([id, g]) => row(g.name, gearStats(gearKind, g), g.price, 'buyGear', s.gold >= g.price).replace('data-act="buyGear"', `data-act="buyGear" data-arg="${gearKind}:${id}"`)).join('')
+          + (later ? `<p class="muted">より深い階層に到達すると、ほかに ${later} 種類が並ぶ。上位の装備の多くは鍛冶場で作る。</p>` : '')
+          + (!shown.length && !later ? '<div class="muted">並んでいる品はすべて持っている。</div>' : '');
+      })()}
       ${H.returnScroll.inShop ? row(`${H.returnScroll.name}（所持 ${s.returnScrolls}/${H.returnScroll.max}）`, H.returnScroll.description, H.returnScroll.price, 'buyReturnScroll',
         s.gold >= H.returnScroll.price && s.returnScrolls < H.returnScroll.max) : ''}
       ${H.oblivion.inShop ? row(`${H.oblivion.name}（所持 ${s.oblivion}）`, H.oblivion.description + '「精髄」タブで使う。', H.oblivion.price, 'buyOblivion', s.gold >= H.oblivion.price) : ''}`;
@@ -215,15 +234,44 @@ function renderTab(s) {
     }).join('');
     const hidden = Object.entries(A).filter(([id, a]) => !a.inShop && !owned.includes(id)).length;
     return `
-      <div class="kv"><span>武器</span><span>${st.weapon.name}（攻撃力 +${st.weapon.attackBonus}）</span></div>
-      <div class="kv"><span>防具</span><span>${st.armor.name}（最大HP +${st.armor.hpBonus}）</span></div>
-      <div class="kv"><span>攻撃力 / 最大HP / 会心率</span><span>${Math.round(st.attack)} / ${st.maxHp} / ${Math.round(st.crit * 100)}%</span></div>
+      <div class="kv"><span>武器</span><span>${st.weapon.name}（${gearStats('weapon', st.weapon).split('／')[0]}）</span></div>
+      <div class="kv"><span>防具</span><span>${st.armor.name}（${gearStats('armor', st.armor).split('／')[0]}）</span></div>
+      <div class="kv"><span>攻撃力 / 最大HP / 会心率 / 攻撃の間隔</span><span>${Math.round(st.attack * st.meleeMultiplier)} / ${st.maxHp} / ${PERCENT(st.crit)} / ${(0.45 * st.attackSpeed).toFixed(2)} 秒</span></div>
+      <h3>持っている武器・防具</h3>
+      ${kindSwitch()}
+      ${(s[ownedKey(gearKind)] ?? []).map(id => {
+        const g = D.GEAR[gearKind][id], on = (gearKind === 'weapon' ? s.weapon : s.armor) === id;
+        return `<div class="shop-row" data-test="own-${id}"><div><div>${g.name}${on ? ' <span class="ok">（装備中）</span>' : ''}</div><div class="muted">${gearStats(gearKind, g)}</div></div>
+          <button class="btn ${on ? '' : 'primary'}" data-act="equipGear" data-arg="${gearKind}:${id}" ${on ? 'disabled' : ''}>${on ? '装備中' : '装備する'}</button></div>`;
+      }).join('')}
       <h3>装身具 <span class="muted">（${D.HUB.accessorySlots} つまで身に着けられる）</span></h3>
       <div class="slots">${slots}</div>
       ${mine}
       <h3 style="margin:14px 0 4px">装身具の店</h3>
       ${shop || '<div class="muted">いま並んでいる品はない。</div>'}
       <p class="muted">ほかに、次元の亀裂の宝箱や亀裂の主からしか手に入らない装身具が ${hidden} 種類ある。</p>`;
+  }
+  if (tab === 'forge') {
+    const M = D.MATERIALS;
+    const rows = Object.entries(D.GEAR[gearKind]).filter(([, g]) => g.recipe).map(([id, g]) => {
+      const r = g.recipe, owned = (s[ownedKey(gearKind)] ?? []).includes(id), known = s.recipes?.[id] || !r.price;
+      const mats = Object.entries(r.mats).map(([m, n]) => `${M[m].name} ${s.mats?.[m] ?? 0}/${n}`).join('・');
+      let btn;
+      if (owned) btn = `<button class="btn" disabled>作成済み</button>`;
+      else if (known) {
+        const can = Object.entries(r.mats).every(([m, n]) => (s.mats?.[m] ?? 0) >= n) && s.gold >= r.gold;
+        btn = `<button class="btn ${can ? 'primary' : ''}" data-act="forgeGear" data-arg="${gearKind}:${id}" ${can ? '' : 'disabled'}>作る<br><small>${r.gold} G</small></button>`;
+      } else {
+        const u = D.recipeUnlockable(s, r);
+        btn = `<button class="btn ${u.ok && s.gold >= r.price ? 'primary' : ''}" data-act="unlockRecipe" data-arg="${gearKind}:${id}" ${u.ok && s.gold >= r.price ? '' : 'disabled'}>設計図<br><small>${r.price} G</small></button>`;
+      }
+      const lockText = !known && !owned ? (() => { const u = D.recipeUnlockable(s, r); return u.ok ? '<span class="ok">設計図を買える</span>' : `🔒 解禁の条件：${u.text}`; })() : '';
+      return `<div class="shop-row" data-test="forge-${id}">
+        <div><div>${known || owned ? '' : '🔒 '}${g.name}</div><div class="muted">${gearStats(gearKind, g)}</div>
+          <div class="muted">${known || owned ? `必要な素材：${mats}` : lockText}</div></div>${btn}</div>`;
+    }).join('');
+    return `<p class="muted">素材と手間賃を渡して、鍛冶師に装備を作ってもらう。上位の装備の多くはここでしか手に入らない。
+      作るには先に設計図を解禁する（条件を満たしてから代金を払う。亀裂の宝箱で見つかることもある）。</p>${kindSwitch()}${rows}`;
   }
   if (tab === 'achv') {
     const done = s.achievements ?? {};
@@ -389,14 +437,38 @@ function act(name, arg) {
     case 'buyReturnScroll':
       if (H.returnScroll.inShop && s.gold >= H.returnScroll.price && s.returnScrolls < H.returnScroll.max) { s.gold -= H.returnScroll.price; s.returnScrolls++; note = `${H.returnScroll.name}を買った。`; }
       break;
-    case 'buyWeapon': {
-      const next = H.weapons[s.weaponLevel + 1];
-      if (next && reached(s, next) && s.gold >= next.price) { s.gold -= next.price; s.weaponLevel++; note = `武器を${next.name}に強化した。`; }
+    case 'gearKind':
+      gearKind = arg;
+      break;
+    case 'buyGear': {
+      const [kind, id] = arg.split(':'), g = D.GEAR[kind][id], key = ownedKey(kind);
+      s[key] ??= [];
+      if (g?.price && reached(s, g) && s.gold >= g.price && !s[key].includes(id)) {
+        s.gold -= g.price; s[key].push(id);
+        note = `${g.name}を買った。「装備」タブで付け替えられる。`;
+      }
       break;
     }
-    case 'buyArmor': {
-      const next = H.armors[s.armorLevel + 1];
-      if (next && reached(s, next) && s.gold >= next.price) { s.gold -= next.price; s.armorLevel++; note = `防具を${next.name}に強化した。`; }
+    case 'equipGear': {
+      const [kind, id] = arg.split(':');
+      if ((s[ownedKey(kind)] ?? []).includes(id)) { s[kind] = id; note = `${D.GEAR[kind][id].name}を装備した。`; }
+      break;
+    }
+    case 'unlockRecipe': {
+      const [kind, id] = arg.split(':'), r = D.GEAR[kind][id]?.recipe;
+      if (r && !s.recipes?.[id] && D.recipeUnlockable(s, r).ok && s.gold >= r.price) {
+        s.gold -= r.price; s.recipes ??= {}; s.recipes[id] = true;
+        note = `${D.GEAR[kind][id].name}の設計図を手に入れた。素材がそろえば作れる。`;
+      }
+      break;
+    }
+    case 'forgeGear': {
+      const [kind, id] = arg.split(':'), g = D.GEAR[kind][id], r = g?.recipe, key = ownedKey(kind);
+      if (!r || (r.price && !s.recipes?.[id]) || (s[key] ?? []).includes(id)) break;
+      if (!Object.entries(r.mats).every(([m, n]) => (s.mats?.[m] ?? 0) >= n) || s.gold < r.gold) break;
+      for (const [m, n] of Object.entries(r.mats)) { s.mats[m] -= n; if (s.mats[m] <= 0) delete s.mats[m]; }
+      s.gold -= r.gold; s[key] = [...(s[key] ?? []), id]; s.forged = (s.forged ?? 0) + 1;
+      note = `鍛冶師が${g.name}を作り上げた！「装備」タブで付け替えられる。`;
       break;
     }
     case 'buyOblivion':

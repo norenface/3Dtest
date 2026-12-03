@@ -382,6 +382,43 @@ export function makeViewmodel(colors) {
   return { group: root, parts: { swing, sword } };
 }
 
+// 一人称の武器を、装備している武器の型（大剣・大斧・戦槌・長槍・曲刀）の形に作り直す
+// weapon.color で刃の色、weapon.glow で光る刃（強い武器）
+export function setViewWeapon(vm, weapon) {
+  const sword = vm.parts.sword;
+  for (const c of [...sword.children]) sword.remove(c);
+  const tier = weapon.attack ?? 0;
+  const metal = weapon.color ?? (tier >= 100 ? 0xe8e0ff : tier >= 60 ? 0xd8f0ff : tier >= 30 ? 0x8a9098 : 0xc9d1d9);
+  const glow = tier >= 60 ? { emissive: metal, emissiveIntensity: tier >= 100 ? 0.35 : 0.15 } : {};
+  const m = { metalness: 0.3, roughness: 0.35, ...glow };
+  const add = (mesh, x, y, z) => { mesh.position.set(x, y, z); mesh.castShadow = false; sword.add(mesh); return mesh; };
+  const type = weapon.type ?? 'greatsword';
+  if (type === 'greatsword') {
+    add(cyl(0.035, 0.035, 0.32, 0x4a3320), 0, 0, 0);
+    add(box(0.36, 0.06, 0.08, 0x6d6d6d, { metalness: 0.6, roughness: 0.4 }), 0, 0.18, 0);
+    add(box(0.1, 0.95, 0.03, metal, m), 0, 0.66, 0);
+    const tip = add(new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 4), flatMat(metal, m)), 0, 1.22, 0); tip.rotation.y = Math.PI / 4; tip.scale.z = 0.3;
+  } else if (type === 'axe') {
+    add(cyl(0.035, 0.04, 0.72, 0x5a3a22), 0, 0.22, 0);
+    const head = add(box(0.28, 0.22, 0.04, metal, m), 0.12, 0.5, 0);
+    const edge = add(new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.04, 10, 1, false, 0, Math.PI), flatMat(metal, m)), 0.25, 0.5, 0); edge.rotation.x = Math.PI / 2; edge.rotation.z = -Math.PI / 2; edge.scale.set(1, 1, 0.8);
+    head.rotation.z = 0;
+  } else if (type === 'hammer') {
+    add(cyl(0.035, 0.04, 0.7, 0x5a3a22), 0, 0.2, 0);
+    add(box(0.3, 0.16, 0.16, metal, m), 0, 0.56, 0);
+    add(box(0.05, 0.2, 0.2, 0x6d6d6d, { metalness: 0.6 }), 0.16, 0.56, 0);
+    add(box(0.05, 0.2, 0.2, 0x6d6d6d, { metalness: 0.6 }), -0.16, 0.56, 0);
+  } else if (type === 'spear') {
+    add(cyl(0.028, 0.03, 0.8, 0x6a4a2a), 0, 0.15, 0);
+    const head = add(new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.28, 4), flatMat(metal, m)), 0, 0.68, 0); head.scale.z = 0.4;
+    add(box(0.14, 0.04, 0.05, 0x6d6d6d, { metalness: 0.6 }), 0, 0.54, 0);
+  } else {   // sabre
+    add(cyl(0.03, 0.03, 0.24, 0x3a2418), 0, 0, 0);
+    add(box(0.16, 0.04, 0.06, 0xb8a040, { metalness: 0.6 }), 0, 0.14, 0);
+    for (let i = 0; i < 5; i++) { const seg = add(box(0.07, 0.17, 0.02, metal, m), 0.012 * i * i * 0.5, 0.24 + i * 0.15, 0); seg.rotation.z = -0.04 * i; }
+  }
+}
+
 // ------------------------------------------------------------------ 階層を移動する門（ポータル）
 // kind: next（下層へ）/ prev（上層へ）/ rift（次元の亀裂へ）/ back（亀裂から元の層へ）
 // closed: 閉ざされた門（光らず、渦の代わりに格子がはまっている）
