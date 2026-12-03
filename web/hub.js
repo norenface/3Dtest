@@ -254,24 +254,23 @@ function renderTab(s) {
   if (tab === 'forge') {
     const M = D.MATERIALS;
     const rows = Object.entries(D.GEAR[gearKind]).filter(([, g]) => g.recipe).map(([id, g]) => {
-      const r = g.recipe, owned = (s[ownedKey(gearKind)] ?? []).includes(id), known = s.recipes?.[id] || !r.price;
+      const r = g.recipe, owned = (s[ownedKey(gearKind)] ?? []).includes(id), known = !!s.recipes?.[id] || !r.price;
       const mats = Object.entries(r.mats).map(([m, n]) => `${M[m].name} ${s.mats?.[m] ?? 0}/${n}`).join('・');
       let btn;
       if (owned) btn = `<button class="btn" disabled>作成済み</button>`;
       else if (known) {
         const can = Object.entries(r.mats).every(([m, n]) => (s.mats?.[m] ?? 0) >= n) && s.gold >= r.gold;
         btn = `<button class="btn ${can ? 'primary' : ''}" data-act="forgeGear" data-arg="${gearKind}:${id}" ${can ? '' : 'disabled'}>作る<br><small>${r.gold} G</small></button>`;
-      } else {
-        const u = D.recipeUnlockable(s, r);
-        btn = `<button class="btn ${u.ok && s.gold >= r.price ? 'primary' : ''}" data-act="unlockRecipe" data-arg="${gearKind}:${id}" ${u.ok && s.gold >= r.price ? '' : 'disabled'}>設計図<br><small>${r.price} G</small></button>`;
-      }
-      const lockText = !known && !owned ? (() => { const u = D.recipeUnlockable(s, r); return u.ok ? '<span class="ok">設計図を買える</span>' : `🔒 解禁の条件：${u.text}`; })() : '';
+      } else btn = `<button class="btn" disabled>設計図<br><small>未入手</small></button>`;
+      const lockText = !known && !owned ? `設計図の入手：${D.blueprintSource(r)}` : '';
       return `<div class="shop-row" data-test="forge-${id}">
         <div><div>${known || owned ? '' : '🔒 '}${g.name}</div><div class="muted">${gearStats(gearKind, g)}</div>
           <div class="muted">${known || owned ? `必要な素材：${mats}` : lockText}</div></div>${btn}</div>`;
     }).join('');
+    const all = Object.entries(D.GEAR[gearKind]).filter(([, g]) => g.recipe), have = all.filter(([id, g]) => !g.recipe.price || s.recipes?.[id]).length;
     return `<p class="muted">素材と手間賃を渡して、鍛冶師に装備を作ってもらう。上位の装備の多くはここでしか手に入らない。
-      作るには先に設計図を解禁する（条件を満たしてから代金を払う。亀裂の宝箱で見つかることもある）。</p>${kindSwitch()}${rows}`;
+      作るには設計図が要る。設計図は売っておらず、魔物がまれに落とすか、宝箱（特に次元の亀裂の宝箱）から見つかる。</p>
+      ${kindSwitch()}<div class="muted">持っている設計図：${have} / ${all.length}</div>${rows}`;
   }
   if (tab === 'achv') {
     const done = s.achievements ?? {};
@@ -452,14 +451,6 @@ function act(name, arg) {
     case 'equipGear': {
       const [kind, id] = arg.split(':');
       if ((s[ownedKey(kind)] ?? []).includes(id)) { s[kind] = id; note = `${D.GEAR[kind][id].name}を装備した。`; }
-      break;
-    }
-    case 'unlockRecipe': {
-      const [kind, id] = arg.split(':'), r = D.GEAR[kind][id]?.recipe;
-      if (r && !s.recipes?.[id] && D.recipeUnlockable(s, r).ok && s.gold >= r.price) {
-        s.gold -= r.price; s.recipes ??= {}; s.recipes[id] = true;
-        note = `${D.GEAR[kind][id].name}の設計図を手に入れた。素材がそろえば作れる。`;
-      }
       break;
     }
     case 'forgeGear': {

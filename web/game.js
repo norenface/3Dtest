@@ -1509,6 +1509,7 @@ function killMonster(m) {
       if (Math.random() < 0.2 || world.forceLoot) dropAccessory(m.pos.x + 1, m.pos.z);
     }
   }
+  rollBlueprint(m);
   if (m.def.id.startsWith('abyss_')) gainFeat('abyss', { name: m.def.name });
   if (m.def.id === 'orc_hero') gainFeat('orcHero');
   if (m.def.id === 'orc_lord') gainFeat('orcLord');
@@ -1604,6 +1605,28 @@ function dropAccessory(x, z) {
   placeLoot(x, z, 'acc', left[Math.floor(Math.random() * left.length)]);
   return true;
 }
+// 設計図を手に入れる（拠点の鍛冶場で作れるようになる）
+const inRift = () => !!(world.floor.isSpecialRift || world.floor.riftKind);
+function gainBlueprint(id, pos) {
+  const g = D.WEAPONS[id] ?? D.ARMORS[id];
+  save.recipes ??= {}; save.recipes[id] = true;
+  if (pos) {
+    popup(new THREE.Vector3(pos.x, 2.2, pos.z), `設計図「${g.name}」`, 'crit');
+    burst(new THREE.Vector3(pos.x, 1.0, pos.z), 0x9fd8ff, 30, 3, 3);
+  }
+  log(`${g.name}の設計図を見つけた！ 拠点の鍛冶場で作れるようになった。`);
+  achievementCheck();
+  return g.name;
+}
+// 魔物を倒したとき、まれに設計図を落とす（名指しの魔物は自分の設計図を落としやすい）
+function rollBlueprint(m) {
+  const B = D.BLUEPRINT;
+  const c = D.blueprintCandidates(save, { depth: world.floor.depth ?? 1, monster: m.def.id, rift: inRift() });
+  let pool = null;
+  if (c.named.length && (Math.random() < (m.boss ? B.namedBoss : B.named) || world.forceLoot)) pool = c.named;
+  else if (c.general.length && (Math.random() < (m.boss ? B.boss : B.general) || world.forceLoot)) pool = c.general;
+  if (pool) gainBlueprint(pool[Math.floor(Math.random() * pool.length)], m.pos);
+}
 // 宝箱を開ける：魔石・回復薬・珍しい宝・まれに装身具
 function openChest(l) {
   const C = D.CHEST, depth = l.payload?.depth ?? world.floor.depth;
@@ -1618,15 +1641,10 @@ function openChest(l) {
   if (Math.random() < C.hiPotion) placeLoot(P.x - 0.8, P.z, 'item', 'hiPotion');
   for (const [id, ch] of C.mats) if (Math.random() < ch * (1 + depth * 0.15)) placeLoot(P.x + (Math.random() - 0.5) * 1.6, P.z + 0.9, 'mat', id);
   if ((Math.random() < C.accessory || world.forceLoot) && dropAccessory(P.x, P.z - 0.9)) got.push('何かが光っている……');
-  // 設計図：まだ解禁していない装備の作り方（解禁の条件を満たしていなくても作れるようになる）
-  if (Math.random() < C.blueprint || world.forceLoot) {
-    const locked = Object.entries({ ...D.WEAPONS, ...D.ARMORS }).filter(([id, g]) => g.recipe && !save.recipes?.[id]).map(([id]) => id);
-    if (locked.length) {
-      const id = locked[Math.floor(Math.random() * locked.length)];
-      save.recipes ??= {}; save.recipes[id] = true;
-      got.push(`設計図「${(D.WEAPONS[id] ?? D.ARMORS[id]).name}」`);
-      log(`${(D.WEAPONS[id] ?? D.ARMORS[id]).name}の設計図を見つけた！ 拠点の鍛冶場で作れるようになった。`);
-    }
+  // 設計図：この場所で見つかる、まだ持っていない装備の作り方（亀裂の宝箱は見つかりやすい）
+  if (Math.random() < C.blueprint * (inRift() ? 2 : 1) || world.forceLoot) {
+    const { general } = D.blueprintCandidates(save, { depth, rift: inRift(), chest: true });
+    if (general.length) got.push(`設計図「${gainBlueprint(general[Math.floor(Math.random() * general.length)], P)}」`);
   }
   save.chests = (save.chests ?? 0) + 1;
   burst(new THREE.Vector3(P.x, 0.8, P.z), 0xffd860, 40, 3, 4);
@@ -3326,6 +3344,7 @@ window.game = {
   forceLoot(on = true) { world.forceLoot = on; },
   gainFeat,
   kill(m) { if (m.state !== 'dead') killMonster(m); },
+  pickLoot,
   spawn(id, x, z, boss = false) { return spawnMonster(id, new THREE.Vector3(x, 0, z), boss); },
   regionKeyAt, regionAt, isSafeCell, touchStele, spawnRaiders,
   // 歩いてたどった距離（マス）。迷路では直線距離より正確

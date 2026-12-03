@@ -1305,8 +1305,8 @@ export const WEAPON_TYPES = {
 };
 // 武器：attack 攻撃力の加算 / 特殊効果はパッシブと同じ書き方（critBonus・lifeSteal・pierce・ghostTouch・coldResist など）
 //  入手：price があれば商店（needDepth に到達すると並ぶ）。recipe があれば鍛冶場で作る
-//  recipe: { mats: 渡す素材, gold: 手間賃, unlock: 解禁の条件（deepest 到達した深さ / kills 魔物と数 / riftClears）, price: 設計図の代金 }
-//  解禁の条件を満たしたうえで設計図の代金を払うと、その装備を作れるようになる（亀裂の宝箱で設計図が見つかることもある）
+//  recipe: { mats: 渡す素材, gold: 手間賃, unlock: 設計図が見つかる場所（deepest 深さ / kills 落とす魔物 / riftClears 亀裂）, price: 0 なら最初から作れる }
+//  設計図は売っておらず、魔物がまれに落とすか宝箱から見つかる（BLUEPRINT / CHEST.blueprint）
 const W = (name, type, attack, o = {}) => ({ name, type, attack, ...o });
 export const WEAPONS = {
   // ---- 浅い層
@@ -1376,14 +1376,42 @@ export const ARMORS = {
 };
 // 装備の一覧（種類ごと）
 export const GEAR = { weapon: WEAPONS, armor: ARMORS };
-// 設計図（レシピ）の解禁の条件を満たしているか
-export function recipeUnlockable(s, r) {
-  const u = r.unlock;
-  if (!u) return { ok: true };
-  if (u.deepest) return (s.deepest ?? 1) >= u.deepest ? { ok: true } : { ok: false, text: `第${u.deepest}層に到達する` };
-  if (u.kills) { const n = s.kills?.[u.kills] ?? 0; return n >= u.count ? { ok: true } : { ok: false, text: `${MONSTERS[u.kills].name}を ${u.count} 体倒す（${n}/${u.count}）` }; }
-  if (u.riftClears) { const n = s.riftClears ?? 0; return n >= u.riftClears ? { ok: true } : { ok: false, text: `次元の亀裂を ${u.riftClears} 回踏破する（${n}/${u.riftClears}）` }; }
-  return { ok: true };
+// 設計図（レシピ）：買うことはできず、魔物がまれに落とすか、宝箱から見つかる。
+// recipe.price が 0 の装備だけは最初から作り方を知っている。
+// recipe.unlock は「どこで見つかるか」を表す：
+//   kills: その魔物が落とす（宝箱では亀裂の宝箱からだけ）
+//   deepest: その階層より深くの魔物・宝箱から
+//   riftClears: 次元の亀裂の宝箱・亀裂の主から
+//   なし: どの階層の魔物・宝箱からも
+export const BLUEPRINT = {
+  named: 0.04,       // 名指しの魔物（unlock.kills）が落とす確率
+  namedBoss: 0.6,    // 名指しの魔物が主（ボス）のとき
+  general: 0.006,    // ほかの魔物が、その階層で見つかる設計図を落とす確率
+  boss: 0.12,        // 主（ボス）の場合
+};
+export function blueprintSource(r) {
+  const u = r.unlock ?? {};
+  if (u.kills) return `${MONSTERS[u.kills].name}がまれに落とす（次元の亀裂の宝箱からも）`;
+  if (u.deepest) return `第${u.deepest}層より深くの魔物・宝箱がまれに落とす`;
+  if (u.riftClears) return '次元の亀裂の宝箱・亀裂の主がまれに落とす';
+  return 'どこかの魔物・宝箱がまれに落とす';
+}
+// 設計図の格（宝箱から出てよい深さ）：設計図の値打ちで決める
+const recipeTier = r => [200, 400, 900, 1500, 3000, 5000].filter(v => r.price > v).length + 1;
+// まだ持っていない設計図のうち、ここで見つかり得るもの
+//   named: この魔物が名指しで落とすもの / general: この場所の魔物・宝箱から見つかるもの
+export function blueprintCandidates(s, { depth = 1, monster = null, rift = false, chest = false } = {}) {
+  const named = [], general = [];
+  for (const g of [WEAPONS, ARMORS]) for (const [id, x] of Object.entries(g)) {
+    const r = x.recipe;
+    if (!r || !r.price || s.recipes?.[id]) continue;
+    const u = r.unlock ?? {};
+    if (u.kills) { if (monster === u.kills) named.push(id); else if (chest && rift && depth >= recipeTier(r)) general.push(id); }
+    else if (u.deepest) { if (depth >= u.deepest) general.push(id); }
+    else if (u.riftClears) { if (rift && depth >= recipeTier(r)) general.push(id); }
+    else general.push(id);
+  }
+  return { named, general };
 }
 // 古いセーブ（武器・防具の段階）を、種類の持ち物に読み替える
 const OLD_WEAPONS = ['iron_sword', 'steel_sword', 'fine_sword', 'blacksteel_sword', 'mithril_sword', 'dragonbone_sword', 'spiritsilver_sword', 'stariron_sword'];
@@ -1400,7 +1428,7 @@ export function migrateGear(s) {
 Object.assign(NEW_GAME, { weapons: ['iron_sword'], weapon: 'iron_sword', armors: ['rough_fur'], armor: 'rough_fur', recipes: {}, forged: 0 });
 delete NEW_GAME.weaponLevel; delete NEW_GAME.armorLevel;
 // 宝箱から設計図が見つかる確率
-CHEST.blueprint = 0.15;
+CHEST.blueprint = 0.15;        // 宝箱から設計図（次元の亀裂の宝箱は 2 倍）
 // 装備の実績（段階の代わりに、集めた数・作った数）
 for (const a of ACHIEVEMENTS) {
   if (a.id === 'weapon4') Object.assign(a, { name: '武器集め', desc: '武器を 5 種類集める', type: 'weapons', n: 5, reward: 300 });
@@ -1411,6 +1439,6 @@ for (const a of ACHIEVEMENTS) {
 ACHIEVEMENTS.push(
   { id: 'forge1', name: '初めての鍛冶', desc: '鍛冶場で装備を 1 つ作る', type: 'forged', n: 1, reward: 100 },
   { id: 'forge10', name: '鍛冶の常連', desc: '鍛冶場で装備を 10 個作る', type: 'forged', n: 10, reward: 2000 },
-  { id: 'recipe10', name: '設計図集め', desc: '設計図を 10 枚解禁する', type: 'recipes', n: 10, reward: 1500 },
+  { id: 'recipe10', name: '設計図集め', desc: '設計図を 10 枚集める', type: 'recipes', n: 10, reward: 1500 },
   { id: 'legend', name: '伝説の武具', desc: '天雷の戦槌か竜王の鎧を作る', type: 'legend', n: 1, reward: 30000 },
 );
