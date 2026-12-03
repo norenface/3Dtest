@@ -130,22 +130,38 @@ function computeStats() {
     if (e.passiveSkill) passives.push(e.passiveSkill);
     used += e.cost;
   }
-  const mult = (key, field) => passives.reduce((m, p) => m * (D.PASSIVES[p]?.[field] ?? 1), 1);
-  const extra = (field) => passives.reduce((s, p) => s + (D.PASSIVES[p]?.[field] ?? 0), 0);
+  // 効果の一覧：パッシブ（種族・精髄）と身に着けている装身具
+  const accessories = (save.equipped ?? []).filter(id => D.ACCESSORIES[id]);
+  const effects = [...passives.map(p => D.PASSIVES[p]), ...accessories.map(id => D.ACCESSORIES[id])].filter(Boolean);
+  const mult = (key, field) => effects.reduce((m, e) => m * (e[field] ?? 1), 1);
+  const extra = (field) => effects.reduce((s, e) => s + (e[field] ?? 0), 0);
+  const has = field => effects.some(e => e[field]);
   const weapon = D.HUB.weapons[save.weaponLevel] ?? D.HUB.weapons[0];
   const armor = D.HUB.armors[save.armorLevel] ?? D.HUB.armors[0];
   return {
-    race, stats, passives, weapon, armor,
-    capacity: race.soulCapacity, used,
-    maxHp: Math.round(F.hpBase + stats.VIT * F.hpPerVIT + armor.hpBonus + craftBonus('hp')),
+    race, stats, passives, weapon, armor, accessories,
+    capacity: D.soulCapacity(save), used,
+    maxHp: Math.round((F.hpBase + stats.VIT * F.hpPerVIT + armor.hpBonus + craftBonus('hp') + extra('hpFlat')) * mult('', 'hpMultiplier')),
     maxStamina: Math.round(F.staminaBase + stats.VIT * F.staminaPerVIT + stats.AGI * F.staminaPerAGI),
-    attack: stats.STR * F.attackPerSTR + weapon.attackBonus + craftBonus('attack'),
+    attack: stats.STR * F.attackPerSTR + weapon.attackBonus + craftBonus('attack') + extra('attackFlat'),
     level: lv,
     moveSpeed: (F.moveSpeedBase + stats.AGI * F.moveSpeedPerAGI) * mult('', 'moveSpeedMultiplier'),
     meleeMultiplier: mult('', 'meleeDamageMultiplier'),
     damageTakenMultiplier: mult('', 'damageTakenMultiplier') * armor.damageTakenMultiplier,
     flinchMultiplier: mult('', 'flinchMultiplier'),
     extraStones: extra('extraStones'),
+    staminaRegen: mult('', 'staminaRegenMultiplier'),
+    crit: 0.08 + extra('critBonus'),
+    lifeSteal: extra('lifeSteal'),
+    hpRegen: extra('hpRegen'),
+    reach: extra('reach'),
+    attackSpeed: mult('', 'attackSpeed'),
+    lowHpDamage: mult('', 'lowHpDamage'),
+    poiseDamage: mult('', 'poiseDamage'),
+    pierce: extra('pierce'),
+    ghostTouch: has('ghostTouch'),
+    coldResist: has('coldResist'), heatResist: has('heatResist'), curseResist: has('curseResist'), windResist: has('windResist'),
+    darkSight: has('darkSight'),
   };
 }
 
@@ -372,7 +388,7 @@ function chooseLanding(floorDef, late) {
 function floorLayout(floorDef) {
   if (floorDef.generator) {
     const seed = (((world.run?.seed ?? 1) * 2654435761) ^ (floorDef.id * 7919)) >>> 0;
-    return GENERATORS[floorDef.generator](seed);
+    return GENERATORS[floorDef.generator](seed, floorDef.genOpt);
   }
   return { map: floorDef.map, regions: null, arrivals: {}, prevCells: {} };
 }
@@ -387,10 +403,16 @@ const THEMES = {
   desert: { floor: 0xb89660, wall: 0x9a7650, cap: 0xa88458, prop: 'ruin', wallH: 4.5, rough: 0.45, tex: { floor: 'sand', wall: 'rock' } },
   forest: { floor: 0x2c4628, wall: 0x4a5a3a, cap: 0x56663f, prop: 'tree', wallH: 4, rough: 0.4, tex: { floor: 'grass', wall: 'rock' } },
   pilgrim: { floor: 0x46562e, wall: 0x6a6a60, cap: 0x7a7a6e, prop: 'tree', wallH: 4, rough: 0.4, texBoost: 1.5, tex: { floor: 'grass', wall: 'rock' } },
+  ice: { floor: 0xc8d8e8, wall: 0x9ab8d8, cap: 0xe8f4ff, prop: 'boulder', wallH: 8, rough: 0.55, texBoost: 1.1, tex: { floor: 'sand', wall: 'strata' } },
+  lava: { floor: 0x6a4a3c, wall: 0x4a3028, cap: 0x5a3426, prop: 'boulder', wallH: 6, rough: 0.6, tex: { floor: 'rock', wall: 'strata', ceil: 'rock' } },
+  ruin: { floor: 0x7a7680, wall: 0x7a7680, cap: 0x9a96a0, prop: 'ruin', wallH: 5, tex: { floor: 'flagstone', wall: 'bricks' } },
+  sky: { floor: 0x6a9a5a, wall: 0xd8dce8, cap: 0xf0f4ff, prop: 'tree', wallH: 3, rough: 0.3, texBoost: 1.3, tex: { floor: 'grass', wall: 'rock' } },
+  rift: { floor: 0x4a3a5a, wall: 0x2a1a3a, cap: 0x6a4a8a, prop: 'pillar', wallH: 4.5, rough: 0.3, tex: { floor: 'flagstone', wall: 'crystalRock', ceil: 'crystalRock' } },
 };
 // 第3層はフィールドごとに床の色を変えて、どこにいるかわかるようにする
 const FIELD_FLOOR = { witch: 0x2c4a30, hill: 0x67675c, orc: 0x5a4a30, swamp: 0x365444, statue: 0x6a665a, road_w: 0x6a5e44,
-  plain_nw: 0x4a5a48, battle_ne: 0x4a3e34, valley_se: 0x6a5a3e, grass_sw: 0x50682e, gate_n: 0x5a5a50 };
+  plain_nw: 0x4a5a48, battle_ne: 0x4a3e34, valley_se: 0x6a5a3e, grass_sw: 0x50682e, gate_n: 0x5a5a50,
+  blizzard: 0xe8f0f8, cursed: 0x3a2e44, gale: 0x8ab87a };
 
 const pillarKey = (r, c) => r * 1000 + c;
 function addPillar(x, z, r) {
@@ -487,7 +509,7 @@ function buildFloor(floorDef, arrive = 'start', restore = null) {
   world.wallH = wallH;
 
   scene.background = new THREE.Color(L.fog);
-  scene.fog = new THREE.Fog(L.fog, night ? L.sight * 0.25 : 14, crystalMode ? L.litFog : night ? L.sight : 42);
+  scene.fog = new THREE.Fog(L.fog, night ? L.sight * 0.25 : L.fogNear ?? 14, crystalMode ? L.litFog : night ? L.sight : L.fogFar ?? 42);
   root.add(new THREE.HemisphereLight(L.ambient, night ? 0x2a2a30 : 0x10100c, L.ambientIntensity));
   if (night && L.moon) {
     // 月明かり：開けた土地をうっすら照らす（影は落とさない）
@@ -505,7 +527,8 @@ function buildFloor(floorDef, arrive = 'start', restore = null) {
   const floorCells = [], wallCells = [];
   let start = null;
   const portalCells = { N: [], U: [], R: [], B: [] };
-  const gateCells = [], markers = [], steleCells = [], propCells = [];
+  const gateCells = [], markers = [], steleCells = [], propCells = [], lavaCells = [], chestCells = [];
+  world.lava = new Set();
   let monument = null;
   for (let r = 0; r < world.rows; r++) {
     for (let c = 0; c < world.cols; c++) {
@@ -527,6 +550,10 @@ function buildFloor(floorDef, arrive = 'start', restore = null) {
       if (ch === 'M') monument = [r, c];
       if (ch === '^') world.traps.set(pillarKey(r, c), { r, c, revealed: false, cooldown: 0, model: null });
       if (floorDef.monsterTable?.[ch]) world.spawnCells.push({ r, c, id: floorDef.monsterTable[ch] });
+      // 生成された亀裂：X の場所に、その深さの亀裂の主の候補から 1 体
+      if (ch === 'X' && floorDef.bossPool) world.spawnCells.push({ r, c, id: floorDef.bossPool[Math.floor(Math.random() * floorDef.bossPool.length)] });
+      if (ch === 'L') { lavaCells.push([r, c]); world.lava.add(pillarKey(r, c)); }
+      if (ch === 'Q') chestCells.push([r, c]);
     }
   }
   let crystals = [], glowMap = null;
@@ -618,12 +645,23 @@ function buildFloor(floorDef, arrive = 'start', restore = null) {
   });
   root.add(capMesh);
 
+  // 溶岩（L）：床の上に光る板を重ねる
+  if (lavaCells.length) {
+    const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff5a10, map: texture('rock').map });
+    const lavaMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(T, 0.06, T), lavaMat, lavaCells.length);
+    lavaCells.forEach(([r, c], i) => { tmp.position.set(c * T, 0.03, r * T); tmp.updateMatrix(); lavaMesh.setMatrixAt(i, tmp.matrix);
+      lavaMesh.setColorAt(i, col.setHSL(0.03 + rnd() * 0.04, 1, 0.5 + rnd() * 0.1)); });
+    root.add(lavaMesh);
+    world.decorAnims ??= [];
+    world.lavaMesh = lavaMesh;
+  }
   // 柱・木・岩・残骸（P）。数が多いのでインスタンス描画にする
   buildProps(root, propCells, theme, rnd, wallH);
   // 飾り（鍾乳石・草むら・霧・水たまり・漂う光など。テーマごと）
   world.decorAnims = [];
   decorate(root, { theme: floorDef.theme, floorCells, wallCells, grid: world.grid, regions: world.regions, dark: layout.dark, glow: world.glow,
-    rnd, wallH, cellCenter, isWallCell, T, anims: world.decorAnims });
+    rnd, wallH, cellCenter, isWallCell, T, anims: world.decorAnims, lighting: L });
+  if (lavaCells.length) world.decorAnims.push((dt, t) => { world.lavaMesh.material.color.setHSL(0.04, 1, 0.5 + Math.sin(t * 1.7) * 0.06); });
   // 第3層の中心の尖塔
   world.spire = null;
   if (floorDef.theme === 'pilgrim') world.spire = buildSpire(root, cellCenter(Math.floor(world.rows / 2), Math.floor(world.cols / 2)));
@@ -694,7 +732,7 @@ function buildFloor(floorDef, arrive = 'start', restore = null) {
     }
     // 亀裂から戻ってきたときは、亀裂の門を必ず置く（そこから出てくる）
     const riftCells = arrive === 'fromRift' ? portalCells.R.slice(0, 1) : pick(portalCells.R, floorDef.riftPortalSpawnRate ?? 0, false);
-    for (const cell of riftCells) addPortal('rift', cell, D.RIFT_FLOOR_ID);
+    for (const cell of riftCells) addPortal('rift', cell, D.pickRift(floorDef.depth));
     for (const cell of portalCells.B) addPortal('back', cell, world.riftReturn ?? 1);
   }
 
@@ -764,6 +802,7 @@ function buildFloor(floorDef, arrive = 'start', restore = null) {
     for (const [x, z, kind, id, payload] of restore.loot ?? []) placeLoot(x, z, kind, id, payload);
   } else {
     for (const sc of world.spawnCells) spawnMonster(sc.id, cellCenter(sc.r, sc.c), world.grid[sc.r][sc.c] === floorDef.bossMonster);
+    for (const [r, c] of chestCells) { const p = cellCenter(r, c); placeLoot(p.x, p.z, 'chest', 'chest', { depth: floorDef.depth }); }
     // 群れ（地域ごとの魔物の表から）
     for (const [r, c] of markers) {
       const region = floorDef.regions[world.regions[r][c]];
@@ -978,7 +1017,13 @@ function refreshStats(keepRatio = true) {
 // boss: 亀裂の主（D.BOSS の倍率で強く・大きくなり、精髄を BOSS.essenceChance の確率で落とす）
 function spawnMonster(id, pos, boss = false, grade = null) {
   const B = D.BOSS;
-  const base = grade ? D.raiderDefAt(id, grade) : D.MONSTERS[id];
+  let base = grade ? D.raiderDefAt(id, grade) : D.MONSTERS[id];
+  // 生成された亀裂の中の魔物は gradeUp だけ等級が上（HP・攻撃も上の等級の基準で伸びる）
+  const up = world.floor?.generator && world.floor.gradeUp && !base.human ? world.floor.gradeUp : 0;
+  if (up) {
+    const g1 = Math.max(1, base.grade - up), [h0, a0] = D.GRADE_BASE[base.grade], [h1, a1] = D.GRADE_BASE[g1];
+    base = { ...base, grade: g1, hp: Math.round(base.hp * h1 / h0), attack: Math.round(base.attack * a1 / a0) };
+  }
   const def = boss ? { ...base, name: `${B.title}（${base.name}）`, radius: base.radius * B.size, attackRange: base.attackRange * B.size,
     knockbackResist: Math.max(base.knockbackResist, 0.9) } : base;
   const s1 = world.floor.monsterScale ?? { hp: 1, attack: 1 };
@@ -1217,7 +1262,7 @@ function playerAttack() {
   player.stamina -= F.attackStamina;
   player.staminaDelay = F.staminaRegenDelay;
   player.attackTimer = 0.32;
-  player.attackCooldown = F.attackCooldown;
+  player.attackCooldown = F.attackCooldown * player.st.attackSpeed;
   player.hitDone = false;
   player.swing = (player.swing ?? 0) + 1;
   player.attackKind = 'normal';
@@ -1227,7 +1272,7 @@ function playerAttack() {
 function resolvePlayerHit() {
   const fx = -Math.sin(player.facing), fz = -Math.cos(player.facing);
   const sk = player.attackKind === 'skill' ? player.attackSkill : null;
-  const range = sk ? sk.range : F.attackRange;
+  const range = (sk ? sk.range : F.attackRange) + player.st.reach;
   const cosArc = Math.cos(THREE.MathUtils.degToRad((sk ? sk.arcDeg : F.attackArcDeg) / 2));
   const skillMult = sk ? sk.damageMultiplier : 1;
   let hits = 0;
@@ -1238,13 +1283,38 @@ function resolvePlayerHit() {
     if (d > range + m.def.radius) continue;
     if (d > 0.3 && (dx * fx + dz * fz) / d < cosArc) continue;
     if (m.evade > 0) { const q = m.pos.clone(); q.y = 1.4 + m.def.radius; popup(q, '回避', ''); continue; }
-    const crit = Math.random() < 0.08;
-    let dmg = player.st.attack * player.st.meleeMultiplier * skillMult * (0.9 + Math.random() * 0.2) * (crit ? 1.6 : 1);
-    dmg = Math.max(1, Math.round(dmg - m.def.defense));
+    const crit = Math.random() < player.st.crit;
+    let dmg = player.st.attack * player.st.meleeMultiplier * skillMult * damageBoost() * (0.9 + Math.random() * 0.2) * (crit ? 1.6 : 1);
+    dmg = Math.max(1, Math.round(dmg - Math.max(0, m.def.defense - player.st.pierce)));
     hitMonster(m, dmg, crit, dx / (d || 1), dz / (d || 1));
     hits++;
   }
   if (hits) world.hitStop = F.hitStop;
+}
+
+// 与えるダメージの倍率（雄叫びなどの強化・狂戦士）
+function damageBoost() {
+  let k = player.buffTimer > 0 ? player.buffAttack : 1;
+  if (player.hp <= player.st.maxHp * 0.3) k *= player.st.lowHpDamage;
+  return k;
+}
+// 精髄スキルで敵を直接傷つける（火球・地鳴りなど。霊体にも効く）
+function skillDamage(m, mult, nx, nz) {
+  const crit = Math.random() < player.st.crit;
+  let dmg = player.st.attack * mult * damageBoost() * (0.9 + Math.random() * 0.2) * (crit ? 1.6 : 1);
+  dmg = Math.max(1, Math.round(dmg - Math.max(0, m.def.defense - player.st.pierce)));
+  const before = player.attackKind;
+  player.attackKind = 'skill';
+  hitMonster(m, dmg, crit, nx, nz);
+  player.attackKind = before;
+  return dmg;
+}
+function healPlayer(amount, cls = 'heal') {
+  const before = player.hp;
+  player.hp = Math.min(player.st.maxHp, player.hp + amount);
+  const got = Math.round(player.hp - before);
+  if (got >= 1 && cls) { const p = player.pos.clone(); p.y = 1.8; popup(p, `+${got}`, cls); }
+  return got;
 }
 
 // 精髄スキルの発動（スロット番号 0〜3）
@@ -1255,7 +1325,7 @@ function useSkill(slot) {
   const cd = player.skillCooldowns[id] || 0;
   if (cd > 0) { log(`${sk.name}はまだ使えない（あと ${Math.ceil(cd)} 秒）`); return; }
   if (player.stamina < sk.staminaCost) { log('スタミナが足りない'); return; }
-  if (sk.type === 'melee' && player.attackTimer > 0) return;
+  if ((sk.type === 'melee' || sk.type === 'dash') && (player.attackTimer > 0 || player.dashTimer > 0)) return;
   player.stamina -= sk.staminaCost;
   player.staminaDelay = F.staminaRegenDelay;
   player.skillCooldowns[id] = sk.cooldown;
@@ -1292,15 +1362,79 @@ function useSkill(slot) {
     player.guardTimer = sk.duration;
     player.guardMultiplier = sk.damageTakenMultiplier;
     burst(head, sk.color, 30, 2, 3);
-    log(`${sk.name}：${sk.duration} 秒間、受けるダメージが大きく減る。`);
+    log(`${sk.name}：${sk.duration} 秒間、受けるダメージが減る。`);
+  } else if (sk.type === 'heal') {
+    const got = healPlayer(Math.round(player.st.maxHp * sk.heal));
+    burst(new THREE.Vector3(player.pos.x, 1.0, player.pos.z), sk.color, 30, 2, 3);
+    log(`${sk.name}：HP が ${got} 回復した。`);
+  } else if (sk.type === 'buff') {
+    player.buffTimer = sk.duration;
+    player.buffAttack = sk.attackMultiplier ?? 1;
+    player.buffSpeed = sk.speedMultiplier ?? 1;
+    burst(head, sk.color, 36, 3, 3);
+    camState.shake = 0.12;
+    log(`${sk.name}：${sk.duration} 秒間、力がみなぎる。`);
+  } else if (sk.type === 'dash') {
+    // 前方へ突進（壁の手前で止まる）。突進中は無敵、damageMultiplier があれば通り道の敵を斬る
+    player.dashTimer = 0.25;
+    player.dashSpeed = sk.distance / 0.25;
+    player.dashSkill = sk;
+    player.dashHit = new Set();
+    player.invuln = Math.max(player.invuln, 0.35);
+    burst(head, sk.color, 20, 3, 1);
+  } else if (sk.type === 'bolt') {
+    // 前方へ一直線（壁で止まる）。pierce なら当たった敵すべて、そうでなければ最初の 1 体
+    const fx = -Math.sin(player.facing), fz = -Math.cos(player.facing);
+    let len = 0;
+    while (len < sk.range && cellAt(player.pos.x + fx * len, player.pos.z + fz * len) !== '#') len += 0.4;
+    const hitList = world.monsters.filter(m => m.state !== 'dead').map(m => {
+      const dx = m.pos.x - player.pos.x, dz = m.pos.z - player.pos.z;
+      const along = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx);
+      return { m, along, ok: along > 0 && along < len && side < m.def.radius + 0.7 };
+    }).filter(o => o.ok).sort((a, b) => a.along - b.along);
+    const targets = sk.pierce ? hitList : hitList.slice(0, 1);
+    const end = targets.length && !sk.pierce ? targets[0].along : len;
+    for (let t = 0.6; t < end; t += 0.5) spawnParticle(new THREE.Vector3(player.pos.x + fx * t, 1.3, player.pos.z + fz * t), sk.color, new THREE.Vector3((Math.random() - 0.5), Math.random(), (Math.random() - 0.5)), 0.5);
+    for (const { m } of targets) { skillDamage(m, sk.damageMultiplier, fx, fz); burst(new THREE.Vector3(m.pos.x, 1.2, m.pos.z), sk.color, 18, 4, 2); }
+    if (targets.length) world.hitStop = F.hitStop;
+  } else if (sk.type === 'nova') {
+    // 周囲の敵すべてに傷を負わせる（stunTime でひるませる、lifeSteal で回復）
+    let n = 0, total = 0;
+    for (const m of world.monsters) {
+      if (m.state === 'dead') continue;
+      const dx = m.pos.x - player.pos.x, dz = m.pos.z - player.pos.z, d = Math.hypot(dx, dz);
+      if (d > sk.radius + m.def.radius) continue;
+      total += skillDamage(m, sk.damageMultiplier, dx / (d || 1), dz / (d || 1));
+      if (sk.stunTime && m.state !== 'dead') { m.stun = Math.max(m.stun, sk.stunTime); if (['windup', 'strike', 'charge'].includes(m.state)) { m.state = 'chase'; m.timer = 0; m.special = null; } }
+      n++;
+    }
+    if (sk.lifeSteal && total) healPlayer(Math.round(total * sk.lifeSteal));
+    for (let i = 0; i < 32; i++) {
+      const a = i / 32 * Math.PI * 2;
+      spawnParticle(new THREE.Vector3(player.pos.x, 0.6, player.pos.z), sk.color, new THREE.Vector3(Math.cos(a) * sk.radius * 2, 0.5, Math.sin(a) * sk.radius * 2), 0.5);
+    }
+    camState.shake = 0.3;
+    if (n) world.hitStop = F.hitStop;
+    log(`${sk.name}！ ${n} 体の敵に当たった。`);
   }
 }
 
 function usePotion() {
   const P = D.HUB.potion;
   if (player.dead || player.potionCooldown > 0) return;
-  if (save.potions <= 0) { log(`${P.name}を持っていない`); return; }
+  if (save.potions <= 0 && (save.hiPotions ?? 0) <= 0) { log(`${P.name}を持っていない`); return; }
   if (player.hp >= player.st.maxHp) { log('HP は減っていない'); return; }
+  if (save.potions <= 0) {
+    // 回復薬を切らしたときは上級回復薬
+    const H = D.HUB.hiPotion;
+    save.hiPotions--;
+    world.run.potionsUsed++;
+    player.potionCooldown = P.cooldown;
+    const got = healPlayer(Math.round(player.st.maxHp * H.heal));
+    burst(new THREE.Vector3(player.pos.x, 1.0, player.pos.z), 0xffd060, 30, 2, 3);
+    log(`${H.name}を飲んだ（HP +${got}・残り ${save.hiPotions}）`);
+    return;
+  }
   save.potions--;
   world.run.potionsUsed++;
   player.potionCooldown = P.cooldown;
@@ -1314,7 +1448,7 @@ function usePotion() {
 
 function hitMonster(m, dmg, crit, nx, nz) {
   // 霊体には通常攻撃が効かない（精髄スキルなら効く）
-  if (m.def.physImmune && player.attackKind !== 'skill') {
+  if (m.def.physImmune && player.attackKind !== 'skill' && !player.st.ghostTouch) {
     m.aggro = true;
     const p = m.pos.clone(); p.y = 1.4 + m.def.radius;
     popup(p, '効かない', '');
@@ -1334,7 +1468,8 @@ function hitMonster(m, dmg, crit, nx, nz) {
   m.hp -= dmg;
   m.flash = 0.12;
   // 体勢：削り切ると攻撃を中断してよろける（大きく押し返される）。それまでは少し押されるだけで攻撃は止まらない
-  if (!guarded) m.poise -= dmg;
+  if (!guarded) m.poise -= dmg * player.st.poiseDamage;
+  if (player.st.lifeSteal) healPlayer(dmg * player.st.lifeSteal, null);
   let broke = false;
   if (m.poise <= 0) {
     broke = true; m.poise = m.maxPoise;
@@ -1359,10 +1494,21 @@ function killMonster(m) {
   onFieldKill(m);
   // 功績
   if (save.kills[m.def.id] === 1 && !m.def.human) gainFeat('firstKill', { name: D.MONSTERS[m.def.id].name });
-  if (m.boss) gainFeat('boss', { name: m.def.name });
+  if (m.boss) {
+    gainFeat('boss', { name: m.def.name });
+    save.bossKills = (save.bossKills ?? 0) + 1;
+    if (world.floor.isSpecialRift) {
+      save.riftClears = (save.riftClears ?? 0) + 1;
+      if (world.floor.riftKind) { save.riftKinds ??= {}; save.riftKinds[world.floor.riftKind] = true; }
+      log(`${world.floor.name}を踏破した！（亀裂の踏破 ${save.riftClears} 回目）`);
+      // 亀裂の主はまれに装身具を落とす
+      if (Math.random() < 0.2 || world.forceLoot) dropAccessory(m.pos.x + 1, m.pos.z);
+    }
+  }
   if (m.def.id.startsWith('abyss_')) gainFeat('abyss', { name: m.def.name });
   if (m.def.id === 'orc_hero') gainFeat('orcHero');
   if (m.def.id === 'orc_lord') gainFeat('orcLord');
+  achievementCheck();
   // 素材とアイテム（確率で落とす）
   for (const [id, ch] of D.materialTable(D.MONSTERS[m.def.id])) if (Math.random() < ch * (m.boss ? 3 : 1) || world.forceLoot) placeLoot(m.pos.x + (Math.random() - 0.5) * 1.4, m.pos.z + (Math.random() - 0.5) * 1.4, 'mat', id);
   for (const [item, ch] of D.ITEM_DROPS) if (Math.random() < ch || world.forceLoot) placeLoot(m.pos.x + (Math.random() - 0.5) * 1.4, m.pos.z + (Math.random() - 0.5) * 1.4, 'item', item);
@@ -1404,13 +1550,14 @@ function warmUpDrops(root) {
 }
 
 // 落とし物（素材の袋・回復薬・松明）。近づくと自動で拾う
-const LOOT_LOOK = { mat: 0xb08a5a, potion: 0xe04a4a, torch: 0xffa040, returnScroll: 0xf0e0b0, oblivion: 0xb070ff };
+const LOOT_LOOK = { mat: 0xb08a5a, potion: 0xe04a4a, torch: 0xffa040, returnScroll: 0xf0e0b0, oblivion: 0xb070ff, hiPotion: 0xffc040,
+  warmDrink: 0xd86a2a, fireSalve: 0x6ad8ff, holyWater: 0xe8f0ff };
 const RARE_LOOK = { 1: 0x9ad0ff, 2: 0xffc040 };   // 珍しい素材（上の等級の略奪者の装備）の色
 function placeLoot(x, z, kind, id, payload = null) {
   const g = new THREE.Group();
   const color = kind === 'mat' ? LOOT_LOOK.mat : LOOT_LOOK[id] ?? 0xffffff;
   let body;
-  const rare = kind === 'mat' ? (D.MATERIALS[id]?.rare ?? 0) : (id === 'returnScroll' || id === 'oblivion') ? 2 : 0;
+  const rare = kind === 'mat' ? (D.MATERIALS[id]?.rare ?? 0) : (id === 'returnScroll' || id === 'oblivion' || kind === 'acc') ? 2 : kind === 'chest' ? 1 : 0;
   if (kind === 'mat' && rare) {
     const c = RARE_LOOK[rare];
     body = new THREE.Mesh(new THREE.OctahedronGeometry(0.2 + rare * 0.03, 0), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.6, metalness: 0.6, roughness: 0.3 }));
@@ -1420,14 +1567,23 @@ function placeLoot(x, z, kind, id, payload = null) {
     const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.06, 8), new THREE.MeshStandardMaterial({ color: 0xc02a2a })); body.add(rib); }
   else if (id === 'oblivion') { body = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.7 }));
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.12, 6), new THREE.MeshStandardMaterial({ color: 0xd8d0e8 })); neck.position.y = 0.15; body.add(neck); }
+  else if (kind === 'chest') {
+    body = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.5, 0.6), flatMat(0x6a4a2a)); box.position.y = 0.0; body.add(box);
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.9, 8, 1, false, 0, Math.PI), flatMat(0x7a5a32)); lid.rotation.z = Math.PI / 2; lid.position.y = 0.25; body.add(lid);
+    for (const x of [-0.35, 0.35]) { const band = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.82, 0.64), new THREE.MeshStandardMaterial({ color: 0xd8b040, metalness: 0.7, roughness: 0.3 })); band.position.set(x, 0.1, 0); body.add(band); }
+    const lock = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.04), new THREE.MeshStandardMaterial({ color: 0xffd860, emissive: 0x806010 })); lock.position.set(0, 0.15, -0.32); body.add(lock);
+    body.userData.chest = true;
+  }
+  else if (kind === 'acc') { body = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.04, 6, 12), new THREE.MeshStandardMaterial({ color: 0xffd860, emissive: 0xffa020, emissiveIntensity: 0.6, metalness: 0.8, roughness: 0.25 })); }
   else if (kind === 'bag') { body = new THREE.Mesh(new THREE.SphereGeometry(0.22, 7, 5), flatMat(0x7a5a3a)); body.scale.set(1, 0.85, 1);
     const tie = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.14, 5), new THREE.MeshStandardMaterial({ color: 0x55c8ff, emissive: 0x2a6aa0 })); tie.position.y = 0.2; body.add(tie); }
   else if (id === 'potion') { body = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.3, 6), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.4 })); }
   else { body = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.45, 5), flatMat(0x6a4a2a)); const f = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.16, 5), new THREE.MeshBasicMaterial({ color })); f.position.y = 0.28; body.add(f); }
-  body.position.y = 0.25;
+  body.position.y = kind === 'chest' ? 0.3 : 0.25;
   g.add(body);
   if (rare) {   // 珍しい物は光の柱で遠くからでもわかる
-    const c = kind === 'mat' ? RARE_LOOK[rare] : color;
+    const c = kind === 'mat' || kind === 'chest' ? RARE_LOOK[rare] : kind === 'acc' ? 0xffd860 : color;
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.12, 3.2, 6, 1, true), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
     beam.position.y = 1.6; g.add(beam);
   }
@@ -1435,9 +1591,44 @@ function placeLoot(x, z, kind, id, payload = null) {
   world.root.add(g);
   world.loot.push({ group: g, body, pos: g.position, kind, id, payload, t: Math.random() * 5 });
 }
-const ITEM_KEY = { potion: 'potions', torch: 'torches', returnScroll: 'returnScrolls', oblivion: 'oblivion' };
+const ITEM_KEY = { potion: 'potions', torch: 'torches', returnScroll: 'returnScrolls', oblivion: 'oblivion', hiPotion: 'hiPotions', warmDrink: 'warmDrink', fireSalve: 'fireSalve', holyWater: 'holyWater' };
 const canCarry = id => D.HUB[id].max === undefined || (save[ITEM_KEY[id]] ?? 0) < D.HUB[id].max;
+// 装身具を落とす（まだ持っていない物から）
+function dropAccessory(x, z) {
+  const left = Object.keys(D.ACCESSORIES).filter(id => !(save.accessories ?? []).includes(id) && !world.loot.some(l => l.kind === 'acc' && l.id === id));
+  if (!left.length) return false;
+  placeLoot(x, z, 'acc', left[Math.floor(Math.random() * left.length)]);
+  return true;
+}
+// 宝箱を開ける：魔石・回復薬・珍しい宝・まれに装身具
+function openChest(l) {
+  const C = D.CHEST, depth = l.payload?.depth ?? world.floor.depth;
+  const grade = Math.max(1, Math.min(9, 10 - depth * 1.2 | 0));
+  const stones = {};
+  const n = C.stones[0] + Math.floor(Math.random() * (C.stones[1] - C.stones[0] + 1));
+  for (let i = 0; i < n; i++) addStone(stones, Math.max(1, grade - (Math.random() < 0.3 ? 1 : 0)));
+  mergeStones(world.run.stones, stones);
+  const got = [`魔石（${stoneText(stones)}）`];
+  const P = l.pos;
+  if (Math.random() < C.potion) placeLoot(P.x + 0.8, P.z, 'item', 'potion');
+  if (Math.random() < C.hiPotion) placeLoot(P.x - 0.8, P.z, 'item', 'hiPotion');
+  for (const [id, ch] of C.mats) if (Math.random() < ch * (1 + depth * 0.15)) placeLoot(P.x + (Math.random() - 0.5) * 1.6, P.z + 0.9, 'mat', id);
+  if ((Math.random() < C.accessory || world.forceLoot) && dropAccessory(P.x, P.z - 0.9)) got.push('何かが光っている……');
+  save.chests = (save.chests ?? 0) + 1;
+  burst(new THREE.Vector3(P.x, 0.8, P.z), 0xffd860, 40, 3, 4);
+  achievementCheck();
+  return `宝箱を開けた！ ${got.join('・')}`;
+}
 function pickLoot(l) {
+  if (l.kind === 'chest') return openChest(l);
+  if (l.kind === 'acc') {
+    const A = D.ACCESSORIES[l.id];
+    save.accessories ??= [];
+    if (!save.accessories.includes(l.id)) save.accessories.push(l.id);
+    log(`装身具「${A.name}」を手に入れた！（${A.description} 拠点の「装備」で身に着けられる）`);
+    achievementCheck();
+    return A.name;
+  }
   if (l.kind === 'bag') {
     mergeStones(world.run.stones, l.payload ?? {});
     return `魔石の袋（${stoneText(l.payload ?? {})}）`;
@@ -1450,7 +1641,7 @@ function pickLoot(l) {
   const H = D.HUB[l.id];
   const key = ITEM_KEY[l.id];
   if (!canCarry(l.id)) return null;   // もう持てない
-  if (l.id === 'returnScroll' || l.id === 'oblivion') log(`貴重な${H.name}を手に入れた！`);
+  if (l.id === 'returnScroll' || l.id === 'oblivion' || l.id === 'hiPotion') log(`貴重な${H.name}を手に入れた！`);
   save[key] = (save[key] ?? 0) + 1;
   return H.name;
 }
@@ -1508,6 +1699,8 @@ function updatePlayer(dt) {
   player.facing = camState.yaw;   // 一人称なので体の向き = 視線の向き
 
   player.guardTimer = Math.max(0, player.guardTimer - dt);
+  player.buffTimer = Math.max(0, (player.buffTimer ?? 0) - dt);
+  if (st.hpRegen && !player.dead && player.hp < st.maxHp) player.hp = Math.min(st.maxHp, player.hp + st.maxHp * st.hpRegen * dt);
   player.potionCooldown = Math.max(0, player.potionCooldown - dt);
   for (const id in player.skillCooldowns) player.skillCooldowns[id] = Math.max(0, player.skillCooldowns[id] - dt);
   if (input.consume('attack') && !player.dead) playerAttack();
@@ -1518,7 +1711,8 @@ function updatePlayer(dt) {
   let mx = input.move.x, my = input.move.y;
   if (player.dead || player.flinch > 0) { mx = 0; my = 0; }
   const moving = Math.hypot(mx, my) > 0.1;
-  let speed = st.moveSpeed * Math.min(1, Math.hypot(mx, my)) * (regionAt(player.pos)?.slow ?? 1);   // 湿地では足を取られる
+  let speed = st.moveSpeed * Math.min(1, Math.hypot(mx, my)) * (regionAt(player.pos)?.slow ?? 1)   // 湿地では足を取られる
+    * (world.hazardFx?.speed ?? 1) * (player.buffTimer > 0 ? player.buffSpeed ?? 1 : 1);
   let dashing = false;
   if (moving && input.dash && player.stamina > 1) {
     speed *= F.dashMultiplier;
@@ -1541,11 +1735,26 @@ function updatePlayer(dt) {
   player.pos.x += player.vel.x * dt;
   player.pos.z += player.vel.z * dt;
   player.vel.multiplyScalar(Math.max(0, 1 - dt * 8));
+  // 突進（影渡り・猪突）：前へ一気に進み、通り道の敵を斬る
+  if (player.dashTimer > 0) {
+    const step = Math.min(dt, player.dashTimer);
+    player.dashTimer -= dt;
+    const fx = -Math.sin(player.facing), fz = -Math.cos(player.facing);
+    player.pos.x += fx * player.dashSpeed * step; player.pos.z += fz * player.dashSpeed * step;
+    const sk = player.dashSkill;
+    spawnParticle(new THREE.Vector3(player.pos.x, 1.0, player.pos.z), sk.color, new THREE.Vector3(0, 0.5, 0), 0.4);
+    if (sk.damageMultiplier) for (const m of world.monsters) {
+      if (m.state === 'dead' || player.dashHit.has(m)) continue;
+      if (Math.hypot(m.pos.x - player.pos.x, m.pos.z - player.pos.z) > m.def.radius + 1.2) continue;
+      player.dashHit.add(m);
+      skillDamage(m, sk.damageMultiplier, fx, fz);
+    }
+  }
   collide(player.pos, 0.45);
 
   // スタミナ回復
   player.staminaDelay = Math.max(0, player.staminaDelay - dt);
-  if (player.staminaDelay <= 0) player.stamina = Math.min(st.maxStamina, player.stamina + F.staminaRegenPerSec * dt);
+  if (player.staminaDelay <= 0) player.stamina = Math.min(st.maxStamina, player.stamina + F.staminaRegenPerSec * st.staminaRegen * (world.hazardFx?.stamina ?? 1) * dt);
   player.stamina = Math.max(0, player.stamina);
 
   // 攻撃の判定（振り下ろしの途中で 1 回）
@@ -1976,16 +2185,18 @@ function updatePickups(dt) {
   for (let i = world.loot.length - 1; i >= 0; i--) {
     const l = world.loot[i];
     l.t += dt;
-    l.body.rotation.y += dt * 1.5;
-    l.body.position.y = 0.25 + Math.sin(l.t * 3) * 0.05;
+    if (l.kind !== 'chest') {   // 宝箱は動かない
+      l.body.rotation.y += dt * 1.5;
+      l.body.position.y = 0.25 + Math.sin(l.t * 3) * 0.05;
+    }
     const d = Math.hypot(player.pos.x - l.pos.x, player.pos.z - l.pos.z);
     // 近づくと吸い寄せられる（持てない物は寄ってこない）
-    const canTake = l.kind === 'mat' || l.kind === 'bag' || canCarry(l.id);
-    if (d < 3 && canTake && !player.dead) {
+    const canTake = l.kind === 'mat' || l.kind === 'bag' || l.kind === 'acc' || (l.kind === 'chest' ? d < 1.6 : canCarry(l.id));
+    if (d < 3 && canTake && l.kind !== 'chest' && !player.dead) {
       l.pos.x += (player.pos.x - l.pos.x) * Math.min(1, dt * 6);
       l.pos.z += (player.pos.z - l.pos.z) * Math.min(1, dt * 6);
     }
-    if (d < 0.8 && canTake && !player.dead && world.state === 'playing') {
+    if ((d < 0.8 || l.kind === 'chest') && canTake && !player.dead && world.state === 'playing') {
       const name = pickLoot(l);
       if (!name) continue;
       l.group.parent?.remove(l.group);
@@ -2024,7 +2235,7 @@ function portalLabel(p) {
   const where = p.label ? `${p.label}：` : '';
   if (p.kind === 'next') return `${where}下層への門をくぐる（${target.name}／閉鎖 ${closeLabel(target)}）`;
   if (p.kind === 'prev') return p.closed ? `上層への門 — ${target.name}はすでに閉ざされている` : `上層への門をくぐる（${target.name}／閉鎖 ${closeLabel(target)}）`;
-  if (p.kind === 'rift') return '空間の裂け目に入る（次元の亀裂）';
+  if (p.kind === 'rift') return '空間の裂け目に入る（次元の亀裂。中に何があるかはわからない）';
   return `裂け目から出る（${target.name}へ戻る）`;
 }
 function nearestInteractable() {
@@ -2072,6 +2283,7 @@ function usePortal(p) {
     }
     if (target.isSpecialRift && !save.riftVisited) { save.riftVisited = true; gainFeat('firstRift'); }
     if (!target.isSpecialRift && target.depth > save.deepest) { save.deepest = target.depth; }
+    achievementCheck();
     world.run.deepest = Math.max(world.run.deepest, target.isSpecialRift ? world.run.deepest : target.depth);
     if (target.isSpecialRift) world.run.rift = true;
     autosave();
@@ -2191,6 +2403,79 @@ function updateTraps(dt) {
   player.invuln = 0;
   hurtPlayer(dmg, p.x, p.z);
   log(`罠だ！ 地面から棘が突き出た（${dmg} ダメージ）`);
+}
+
+// ====================================================================== 危険な場所（第4〜7層）
+// 地域の hazard（D.HAZARDS）：耐性（精髄・装身具）があれば平気。なければ対策の道具を自動で使う（その中にいる間だけ減る）
+function hazardItemActive(Hz, dt) {
+  if (!Hz.item) return false;
+  const run = world.run, H = D.HUB[Hz.item];
+  run.hazardLeft ??= {};
+  if ((run.hazardLeft[Hz.item] ?? 0) <= 0 && (save[Hz.item] ?? 0) > 0) {
+    save[Hz.item]--;
+    run.hazardLeft[Hz.item] = H.hours;
+    log(`${H.name}を使った（残り ${save[Hz.item]}）。${Hz.protected}`);
+  }
+  if ((run.hazardLeft[Hz.item] ?? 0) <= 0) return false;
+  run.hazardLeft[Hz.item] -= dt / D.TIME.secondsPerDay * 24;
+  if (run.hazardLeft[Hz.item] <= 0) log(`${H.name}の効き目が切れた。`);
+  return true;
+}
+function updateHazards(dt) {
+  world.hazardFx = null;
+  if (player.dead || !world.run) return;
+  const st = player.st;
+  const onLava = world.lava?.size && world.lava.has(pillarKey(Math.round(player.pos.z / T), Math.round(player.pos.x / T)));
+  const key = regionAt(player.pos)?.hazard ?? (onLava ? 'heat' : null);
+  if (key !== world.hazardKey) {
+    world.hazardKey = key;
+    if (key) log(st[D.HAZARDS[key].resist] ? `${D.HAZARDS[key].name}の中に入ったが、体が耐えている。` : D.HAZARDS[key].enter);
+  }
+  if (!key) return;
+  const Hz = D.HAZARDS[key];
+  const resist = st[Hz.resist];
+  if (key === 'chill') {
+    if (!resist && !hazardItemActive(Hz, dt)) world.hazardFx = { speed: Hz.speed, stamina: Hz.staminaRegen };
+  } else if (key === 'heat') {
+    if (!onLava) return;
+    const item = !resist && hazardItemActive(Hz, dt);
+    const k = resist || item ? Hz.resisted : 1;
+    world.lavaTick = (world.lavaTick ?? 0) + dt;
+    if (world.lavaTick >= 0.5) {
+      world.lavaTick = 0;
+      const dmg = Math.max(1, Math.round(st.maxHp * Hz.lavaDamage * k * 0.5));
+      player.hp -= dmg;
+      const p = player.pos.clone(); p.y = 2.0; popup(p, String(dmg), 'hurt');
+      burst(new THREE.Vector3(player.pos.x, 0.3, player.pos.z), 0xff7a2a, 8, 2, 2);
+      damageFlash();
+      if (player.hp <= 0) { player.hp = 0; player.dead = true; log('溶岩に焼かれて力尽きた……。'); setTimeout(() => endRun('dead'), 900); }
+    }
+  } else if (key === 'curse') {
+    if (resist || hazardItemActive(Hz, dt)) return;
+    if (player.hp > st.maxHp * Hz.floor) player.hp = Math.max(st.maxHp * Hz.floor, player.hp - st.maxHp * Hz.drain * dt);
+    if (Math.random() < dt * 4) spawnParticle(new THREE.Vector3(player.pos.x + (Math.random() - 0.5) * 2, 0.2, player.pos.z + (Math.random() - 0.5) * 2), 0x9a6aff, new THREE.Vector3(0, 1.5, 0), 1.2);
+  } else if (key === 'gale') {
+    if (resist) return;
+    world.galeT = (world.galeT ?? 2) - dt;
+    if (world.galeT <= 0) {
+      world.galeT = Hz.every[0] + Math.random() * (Hz.every[1] - Hz.every[0]);
+      const a = Math.random() * Math.PI * 2;
+      player.vel.x += Math.cos(a) * Hz.push; player.vel.z += Math.sin(a) * Hz.push;
+      for (let i = 0; i < 20; i++) spawnParticle(new THREE.Vector3(player.pos.x - Math.cos(a) * 4 + (Math.random() - 0.5) * 3, 0.5 + Math.random() * 2, player.pos.z - Math.sin(a) * 4 + (Math.random() - 0.5) * 3), 0xe8f4ff, new THREE.Vector3(Math.cos(a) * 12, 0, Math.sin(a) * 12), 0.6);
+      camState.shake = 0.15;
+    }
+  }
+}
+
+// ====================================================================== 実績
+function achievementCheck() {
+  try {
+    for (const a of D.checkAchievements(save)) {
+      log(`実績解除：「${a.name}」— ${a.desc}（報酬 ${a.reward} G）`);
+      const p = player.pos.clone(); p.y = 2.6;
+      popup(p, `実績「${a.name}」`, 'gain');
+    }
+  } catch (e) { reportError(e); }
 }
 
 // フィールドごとのギミック（第2層の亡者の地・第3層）
@@ -2338,7 +2623,7 @@ function updateCamera(dt) {
     }
     // 松明：暗黒地帯にいる間だけ灯り、燃え尽きたら次の 1 本に火をつける
     const lit = updateTorchItem(dt, dark);
-    const darkFog = lit ? D.HUB.torch.sight : L.darkFog;
+    const darkFog = lit ? D.HUB.torch.sight : player.st?.darkSight ? Math.max(L.darkFog, 6) : L.darkFog;
     const far = darkFog + (L.litFog - darkFog) * Math.min(1, v * 1.8);
     scene.fog.far += (far - scene.fog.far) * Math.min(1, dt * 2.5);
     scene.fog.near = scene.fog.far * 0.2;
@@ -2505,7 +2790,8 @@ function prepareRun() {
   popups.length = 0;
   player.dead = false;
   player.vel.set(0, 0, 0);
-  player.attackTimer = player.attackCooldown = player.flinch = player.invuln = 0;
+  player.attackTimer = player.attackCooldown = player.flinch = player.invuln = player.dashTimer = player.buffTimer = 0;
+  world.hazardKey = null; world.hazardFx = null;
   player.guardTimer = player.potionCooldown = 0;
   player.skillCooldowns = {};
   player.attackKind = 'normal';
@@ -2693,7 +2979,9 @@ function openMenu() {
 
 // ====================================================================== デバッグ用の機能（data.js の DEBUG.menu で表示を切り替える）
 const DEBUG_WARPS = [[1, '第1層'], [21, '第2層 獣の巣窟'], [22, '第2層 亡者の地'], [23, '第2層 岩の砂漠'], [24, '第2層 ゴブリンの森'],
-  [3, '第3層'], [4, '第4層'], [D.RIFT_FLOOR_ID, '次元の亀裂']];
+  [3, '第3層'], [4, '第4層 凍てつく峡谷'], [5, '第5層 灼熱の坑道'], [6, '第6層 沈んだ王都'], [7, '第7層 天空の庭園'],
+  [D.riftFloorId(2, 'arena'), '亀裂：闘技場'], [D.riftFloorId(3, 'halls'), '亀裂：連なる広間'], [D.riftFloorId(4, 'maze'), '亀裂：闇の迷い路'],
+  [D.riftFloorId(5, 'vault'), '亀裂：宝物庫'], [D.riftFloorId(6, 'nest'), '亀裂：巣穴']];
 function debugMenuHTML() {
   return `
     <details class="debug" data-test="debug" ${world.debugOpen ? 'open' : ''}>
@@ -2929,6 +3217,7 @@ function step(dt) {
     }
     updateTraps(dt);
     updateField(dt);
+    updateHazards(dt);
   }
   updateMonsters(dt);
   updateProjectiles(dt);

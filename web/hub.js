@@ -12,8 +12,10 @@ const TABS = [
   ['sell', '換金'],
   ['shop', '商店'],
   ['craft', '工房'],
+  ['gear', '装備'],
   ['essence', '精髄'],
   ['feats', '功績'],
+  ['achv', '実績'],
   ['lore', '古文書'],
 ];
 
@@ -21,6 +23,9 @@ let ctx = null;       // { getSave, computeStats, onDepart, onTitle }
 let tab = 'sell';
 let note = '';
 let readingLore = null;
+// 道具（買う・作る・持てる数）。key：セーブの所持数の名前
+const ITEMS = { potion: 'potions', torch: 'torches', hiPotion: 'hiPotions', warmDrink: 'warmDrink', fireSalve: 'fireSalve', holyWater: 'holyWater' };
+const reached = (s, x) => (s.deepest ?? 1) >= (x?.needDepth ?? 0);
 
 export function openHub(context, message = '') {
   ctx = context;
@@ -52,6 +57,10 @@ export function loreStatus(s, entry) {
     const have = s.kills[entry.unlock.kills] || 0;
     if (have >= entry.unlock.count) return { state: 'free' };
     return { state: 'locked', progress: `${D.MONSTERS[entry.unlock.kills].name}を ${entry.unlock.count} 体倒すと無料（${have}/${entry.unlock.count}）` };
+  }
+  if (entry.unlock?.riftClears) {
+    if ((s.riftClears ?? 0) >= entry.unlock.riftClears) return { state: 'free' };
+    return { state: 'locked', progress: `次元の亀裂を ${entry.unlock.riftClears} 回踏破すると無料（${s.riftClears ?? 0}/${entry.unlock.riftClears}）` };
   }
   if (entry.unlock?.deepest) {
     if ((s.deepest || 1) >= entry.unlock.deepest) return { state: 'free' };
@@ -89,7 +98,7 @@ function render() {
       <div><h2 style="margin:0">${D.HUB.name}</h2><div class="muted">迷宮の入口にある宿場町</div></div>
       <div class="hub-wallet">
         <div>ゴールド <b data-test="gold">${s.gold}</b> G</div>
-        <div class="muted">魔石 ${stoneCount(s.stones)} ／ 回復薬 ${s.potions} ／ 松明 ${s.torches} ／ 巻物 ${s.returnScrolls} ／ 霊薬 ${s.oblivion}</div>
+        <div class="muted">魔石 ${stoneCount(s.stones)} ／ 回復薬 ${s.potions}${s.hiPotions ? `・上級 ${s.hiPotions}` : ''} ／ 松明 ${s.torches}${['warmDrink', 'fireSalve', 'holyWater'].filter(k => s[k]).map(k => ` ／ ${D.HUB[k].name} ${s[k]}`).join('')}</div>
       </div>
     </div>
     ${calendarHTML(s)}
@@ -156,11 +165,13 @@ function renderTab(s) {
         s.gold >= H.potion.price && s.potions < H.potion.max)}
       ${row(`${H.torch.name}（所持 ${s.torches}/${H.torch.max}）`, H.torch.description, H.torch.price, 'buyTorch',
         s.gold >= H.torch.price && s.torches < H.torch.max)}
+      ${['hiPotion', 'warmDrink', 'fireSalve', 'holyWater'].filter(k => reached(s, H[k])).map(k => row(`${H[k].name}（所持 ${s[ITEMS[k]] ?? 0}/${H[k].max}）`, H[k].description, H[k].price,
+        'buyItem', s.gold >= H[k].price && (s[ITEMS[k]] ?? 0) < H[k].max).replace('data-act="buyItem"', `data-act="buyItem" data-arg="${k}"`)).join('')}
       ${nextW
-        ? row(`武器：${w[s.weaponLevel].name} → ${nextW.name}`, `攻撃力 +${nextW.attackBonus}（現在 +${w[s.weaponLevel].attackBonus}）`, nextW.price, 'buyWeapon', s.gold >= nextW.price, '強化')
+        ? row(`武器：${w[s.weaponLevel].name} → ${nextW.name}`, `攻撃力 +${nextW.attackBonus}（現在 +${w[s.weaponLevel].attackBonus}）${reached(s, nextW) ? '' : `／第${nextW.needDepth}層に到達すると買える`}`, nextW.price, 'buyWeapon', s.gold >= nextW.price && reached(s, nextW), '強化')
         : row(`武器：${w[s.weaponLevel].name}`, 'これ以上は強化できない。', null, 'none', false, '最大')}
       ${nextA
-        ? row(`防具：${a[s.armorLevel].name} → ${nextA.name}`, `最大HP +${nextA.hpBonus}、受けるダメージ ${Math.round((1 - nextA.damageTakenMultiplier) * 100)}% 減`, nextA.price, 'buyArmor', s.gold >= nextA.price, '強化')
+        ? row(`防具：${a[s.armorLevel].name} → ${nextA.name}`, `最大HP +${nextA.hpBonus}、受けるダメージ ${Math.round((1 - nextA.damageTakenMultiplier) * 100)}% 減${reached(s, nextA) ? '' : `／第${nextA.needDepth}層に到達すると買える`}`, nextA.price, 'buyArmor', s.gold >= nextA.price && reached(s, nextA), '強化')
         : row(`防具：${a[s.armorLevel].name}`, 'これ以上は強化できない。', null, 'none', false, '最大')}
       ${H.returnScroll.inShop ? row(`${H.returnScroll.name}（所持 ${s.returnScrolls}/${H.returnScroll.max}）`, H.returnScroll.description, H.returnScroll.price, 'buyReturnScroll',
         s.gold >= H.returnScroll.price && s.returnScrolls < H.returnScroll.max) : ''}
@@ -172,8 +183,9 @@ function renderTab(s) {
       const have = Object.entries(rc.needs).map(([id, n]) => `${M[id].name} ${s.mats?.[id] ?? 0}/${n}`).join('・');
       const enough = Object.entries(rc.needs).every(([id, n]) => (s.mats?.[id] ?? 0) >= n);
       const H = D.HUB;
-      const full = rc.makes === 'potion' ? s.potions >= H.potion.max : rc.makes === 'torch' ? s.torches >= H.torch.max : (s[rc.makes] ?? 0) >= (rc.max ?? Infinity);
-      const count = rc.max ? `（${s[rc.makes] ?? 0}/${rc.max} 回）` : rc.makes === 'potion' ? `（所持 ${s.potions}/${H.potion.max}）` : `（所持 ${s.torches}/${H.torch.max}）`;
+      const item = ITEMS[rc.makes];
+      const full = item ? (s[item] ?? 0) >= H[rc.makes].max : (s[rc.makes] ?? 0) >= (rc.max ?? Infinity);
+      const count = item ? `（所持 ${s[item] ?? 0}/${H[rc.makes].max}）` : `（${s[rc.makes] ?? 0}/${rc.max} 回）`;
       return `
       <div class="shop-row" data-test="recipe-${rc.id}">
         <div><div>${rc.name}${count}</div><div class="muted">${rc.desc} 必要：${have}</div></div>
@@ -181,6 +193,51 @@ function renderTab(s) {
       </div>`;
     }).join('');
     return `<p class="muted">迷宮で拾った素材から、道具を作ったり装備を鍛えたりする。</p>${rows}`;
+  }
+  if (tab === 'gear') {
+    const A = D.ACCESSORIES, st = ctx.computeStats();
+    const owned = s.accessories ?? [], eq = s.equipped ?? [];
+    const slots = Array.from({ length: D.HUB.accessorySlots }, (_, i) => {
+      const id = eq[i];
+      return `<div class="slot ${id ? 'on' : ''}"><span class="slot-key">${i + 1}</span>${id ? A[id].name : '<span class="muted">空き</span>'}
+        ${id ? `<button class="mini" data-act="unequip" data-arg="${id}" title="外す">×</button>` : ''}</div>`;
+    }).join('');
+    const mine = owned.map(id => `<div class="shop-row" data-test="acc-${id}">
+        <div><div>${A[id].name}${eq.includes(id) ? ' <span class="ok">（身に着けている）</span>' : ''}</div><div class="muted">${A[id].description}</div></div>
+        <button class="btn ${eq.includes(id) ? '' : 'primary'}" data-act="${eq.includes(id) ? 'unequip' : 'equip'}" data-arg="${id}" ${!eq.includes(id) && eq.length >= D.HUB.accessorySlots ? 'disabled' : ''}>${eq.includes(id) ? '外す' : '着ける'}</button>
+      </div>`).join('') || '<div class="muted">装身具を持っていない。</div>';
+    const shop = Object.entries(A).filter(([id, a]) => a.inShop && !owned.includes(id)).map(([id, a]) => {
+      const ok = reached(s, a);
+      return `<div class="shop-row" data-test="accshop-${id}">
+        <div><div>${a.name}</div><div class="muted">${a.description}${ok ? '' : `／第${a.needDepth}層に到達すると並ぶ`}</div></div>
+        <button class="btn ${ok && s.gold >= a.price ? 'primary' : ''}" data-act="buyAcc" data-arg="${id}" ${ok && s.gold >= a.price ? '' : 'disabled'}>買う<br><small>${a.price} G</small></button>
+      </div>`;
+    }).join('');
+    const hidden = Object.entries(A).filter(([id, a]) => !a.inShop && !owned.includes(id)).length;
+    return `
+      <div class="kv"><span>武器</span><span>${st.weapon.name}（攻撃力 +${st.weapon.attackBonus}）</span></div>
+      <div class="kv"><span>防具</span><span>${st.armor.name}（最大HP +${st.armor.hpBonus}）</span></div>
+      <div class="kv"><span>攻撃力 / 最大HP / 会心率</span><span>${Math.round(st.attack)} / ${st.maxHp} / ${Math.round(st.crit * 100)}%</span></div>
+      <h3>装身具 <span class="muted">（${D.HUB.accessorySlots} つまで身に着けられる）</span></h3>
+      <div class="slots">${slots}</div>
+      ${mine}
+      <h3 style="margin:14px 0 4px">装身具の店</h3>
+      ${shop || '<div class="muted">いま並んでいる品はない。</div>'}
+      <p class="muted">ほかに、次元の亀裂の宝箱や亀裂の主からしか手に入らない装身具が ${hidden} 種類ある。</p>`;
+  }
+  if (tab === 'achv') {
+    const done = s.achievements ?? {};
+    const n = D.ACHIEVEMENTS.filter(a => done[a.id]).length;
+    const rows = D.ACHIEVEMENTS.map(a => {
+      const v = Math.min(a.n, D.achievementValue(s, a));
+      return `<div class="shop-row achv ${done[a.id] ? 'done' : ''}" data-test="achv-${a.id}">
+        <div class="grow"><div>${done[a.id] ? '🏆 ' : ''}${a.name}</div><div class="muted">${a.desc}${done[a.id] ? '' : `（${v.toLocaleString()} / ${a.n.toLocaleString()}）`}</div>
+        ${done[a.id] ? '' : `<div class="expbar"><i style="width:${v / a.n * 100}%"></i></div>`}</div>
+        <div class="muted" style="text-align:right;min-width:72px">${done[a.id] ? '解除済み' : `報酬<br>${a.reward.toLocaleString()} G`}</div>
+      </div>`;
+    }).join('');
+    return `<div class="kv"><span>解除した実績</span><span><b>${n}</b> / ${D.ACHIEVEMENTS.length}</span></div>
+      <p class="muted">条件を満たすと自動で解除され、報酬のゴールドがもらえる。</p>${rows}`;
   }
   if (tab === 'feats') {
     const st = ctx.computeStats();
@@ -270,21 +327,21 @@ function act(name, arg) {
         n += c; gold += c * D.STONE_GRADES[g].price;
         delete s.stones[g];
       }
-      s.gold += gold;
+      s.gold += gold; s.goldEarned = (s.goldEarned ?? 0) + gold;
       note = `魔石 ${n} 個を ${gold} ゴールドで売った。`;
       break;
     }
     case 'sellMat': {
       const n = s.mats?.[arg] ?? 0;
       const gold = n * D.MATERIALS[arg].price;
-      s.gold += gold; delete s.mats[arg];
+      s.gold += gold; s.goldEarned = (s.goldEarned ?? 0) + gold; delete s.mats[arg];
       note = `${D.MATERIALS[arg].name}を ${n} 個、${gold} ゴールドで売った。`;
       break;
     }
     case 'sellAllMats': {
       let n = 0, gold = 0;
       for (const [id, c] of Object.entries(s.mats ?? {})) { n += c; gold += c * D.MATERIALS[id].price; }
-      s.gold += gold; s.mats = {};
+      s.gold += gold; s.goldEarned = (s.goldEarned ?? 0) + gold; s.mats = {};
       note = `素材を ${n} 個、${gold} ゴールドで売った。`;
       break;
     }
@@ -292,9 +349,10 @@ function act(name, arg) {
       const rc = D.RECIPES.find(r => r.id === arg);
       if (!rc || !Object.entries(rc.needs).every(([id, n]) => (s.mats?.[id] ?? 0) >= n)) break;
       const H = D.HUB;
-      if (rc.makes === 'potion') { if (s.potions >= H.potion.max) break; s.potions++; }
-      else if (rc.makes === 'torch') { if (s.torches >= H.torch.max) break; s.torches++; }
+      const item = ITEMS[rc.makes];
+      if (item) { if ((s[item] ?? 0) >= H[rc.makes].max) break; s[item] = (s[item] ?? 0) + 1; }
       else { if ((s[rc.makes] ?? 0) >= rc.max) break; s[rc.makes] = (s[rc.makes] ?? 0) + 1; }
+      s.crafts = (s.crafts ?? 0) + 1;
       for (const [id, n] of Object.entries(rc.needs)) { s.mats[id] -= n; if (s.mats[id] <= 0) delete s.mats[id]; }
       note = `${rc.name}：できあがった。`;
       break;
@@ -305,17 +363,40 @@ function act(name, arg) {
     case 'buyTorch':
       if (s.gold >= H.torch.price && s.torches < H.torch.max) { s.gold -= H.torch.price; s.torches++; note = `${H.torch.name}を買った。`; }
       break;
+    case 'buyItem': {
+      const it = H[arg], key = ITEMS[arg];
+      if (it && key && reached(s, it) && s.gold >= it.price && (s[key] ?? 0) < it.max) { s.gold -= it.price; s[key] = (s[key] ?? 0) + 1; note = `${it.name}を買った。`; }
+      break;
+    }
+    case 'buyAcc': {
+      const a = D.ACCESSORIES[arg];
+      s.accessories ??= []; s.equipped ??= [];
+      if (a?.inShop && reached(s, a) && s.gold >= a.price && !s.accessories.includes(arg)) {
+        s.gold -= a.price; s.accessories.push(arg);
+        if (s.equipped.length < H.accessorySlots) s.equipped.push(arg);
+        note = `${a.name}を買った。${s.equipped.includes(arg) ? '身に着けた。' : ''}`;
+      }
+      break;
+    }
+    case 'equip':
+      s.equipped ??= [];
+      if ((s.accessories ?? []).includes(arg) && !s.equipped.includes(arg) && s.equipped.length < H.accessorySlots) { s.equipped.push(arg); note = `${D.ACCESSORIES[arg].name}を身に着けた。`; }
+      break;
+    case 'unequip':
+      s.equipped = (s.equipped ?? []).filter(id => id !== arg);
+      // 魂の器が小さくなって精髄があふれることはない（吸収済みの精髄はそのまま）
+      break;
     case 'buyReturnScroll':
       if (H.returnScroll.inShop && s.gold >= H.returnScroll.price && s.returnScrolls < H.returnScroll.max) { s.gold -= H.returnScroll.price; s.returnScrolls++; note = `${H.returnScroll.name}を買った。`; }
       break;
     case 'buyWeapon': {
       const next = H.weapons[s.weaponLevel + 1];
-      if (next && s.gold >= next.price) { s.gold -= next.price; s.weaponLevel++; note = `武器を${next.name}に強化した。`; }
+      if (next && reached(s, next) && s.gold >= next.price) { s.gold -= next.price; s.weaponLevel++; note = `武器を${next.name}に強化した。`; }
       break;
     }
     case 'buyArmor': {
       const next = H.armors[s.armorLevel + 1];
-      if (next && s.gold >= next.price) { s.gold -= next.price; s.armorLevel++; note = `防具を${next.name}に強化した。`; }
+      if (next && reached(s, next) && s.gold >= next.price) { s.gold -= next.price; s.armorLevel++; note = `防具を${next.name}に強化した。`; }
       break;
     }
     case 'buyOblivion':
@@ -373,6 +454,9 @@ function act(name, arg) {
     default:
       return;
   }
+  // 実績（条件を満たしたら解除して報酬を渡す）
+  const got = D.checkAchievements(s);
+  if (got.length) note = `${note ? note + '<br>' : ''}${got.map(a => `🏆 実績解除「${a.name}」（報酬 ${a.reward} G）`).join('<br>')}`;
   save();
   render();
 }

@@ -184,6 +184,8 @@ export function crystalCave(seed) {
   // 暗黒地帯にも、少ないが魔物がいる（単体。門と入口のすぐそばは避ける）
   const nearEntrance = (r, c) => entrances.some(([er, ec]) => Math.abs(er - r) + Math.abs(ec - c) < 3);
   for (const [r, c] of scatter(g, rnd, 4, 12, (r, c) => regions[r][c] === 'dark' && far(r, c) && !nearEntrance(r, c))) g[r][c] = 'm';
+  // 次元の亀裂の候補（迷路の奥。中心と門から離れた所に 2 か所）
+  for (const [r, c] of scatter(g, rnd, 2, 10, (r, c) => isInner(r, c) && regions[r][c] !== 'safe' && Math.abs(r - CR) + Math.abs(c - CC) >= 10)) g[r][c] = 'R';
   // 外周の回廊と門の切れ込みはすべて暗黒地帯（クリスタルの光が届かない）
   const dark = makeGrid(H, W, false);
   for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) if (ring.has(r + ',' + c) && g[r][c] !== '#') dark[r][c] = true;
@@ -441,8 +443,117 @@ export function pilgrimRoad(seed) {
   for (const [reg, n] of Object.entries(counts)) {
     for (const [r, c] of scatter(g, rnd, n, 5, (r, c) => regions[r][c] === reg && !nearArrival(r, c) && Math.abs(r - C) + Math.abs(c - C) > 4)) g[r][c] = 'm';
   }
+  // 次元の亀裂の候補（尖塔から離れた所に 3 か所）
+  for (const [r, c] of scatter(g, rnd, 3, 20, (r, c) => Math.abs(r - C) + Math.abs(c - C) > 14 && !nearArrival(r, c))) g[r][c] = 'R';
   for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) if (g[r][c] === '#') regions[r][c] = null;
   return { map: toRows(g), regions, arrivals, prevCells };
 }
 
-export const GENERATORS = { crystalCave, canyon, deadland, desert, forest, pilgrimRoad };
+// ====================================================================== 第4層より上：開けたフィールド
+// opt: rows, cols / cliffs（崖のかたまりの数）/ props（木・岩などの密度）/ hazard（危険な床の文字。L 溶岩）と hazardBlobs /
+//      zones: [[地域の名前, しきい値]]（なめらかな乱数がしきい値を超えた所をその地域にする。残りは main）/ start: 'south' | 'east' | 'west' | 'north'
+export function openField(seed, opt = {}) {
+  const rnd = seededRandom(seed);
+  const rows = opt.rows ?? 75, cols = opt.cols ?? 75;
+  const g = openLand(rows, cols);
+  raggedEdge(g, rnd, opt.edge ?? 3);
+  for (let i = 0; i < (opt.cliffs ?? 8); i++) {
+    const r = 8 + Math.floor(rnd() * (rows - 16)), c = 8 + Math.floor(rnd() * (cols - 16)), rad = 1.5 + rnd() * (opt.cliffRad ?? 2.5);
+    for (let dr = -5; dr <= 5; dr++) for (let dc = -5; dc <= 5; dc++)
+      if (dr * dr + dc * dc <= rad * rad * (0.75 + rnd() * 0.5) && g[r + dr]?.[c + dc] === '.') g[r + dr][c + dc] = '#';
+  }
+  const f = smoothField(rnd, rows, cols, 8);
+  for (let r = 2; r < rows - 2; r++) for (let c = 2; c < cols - 2; c++) if (g[r][c] === '.' && rnd() < (opt.props ?? 0.02) * (0.4 + f(r, c) * 1.4)) g[r][c] = 'P';
+  // 危険な床（溶岩など）：なめらかな形の池をいくつか
+  if (opt.hazard) {
+    for (let i = 0; i < (opt.hazardBlobs ?? 10); i++) {
+      const r = 6 + Math.floor(rnd() * (rows - 12)), c = 6 + Math.floor(rnd() * (cols - 12)), rad = 1.2 + rnd() * 2.2;
+      for (let dr = -4; dr <= 4; dr++) for (let dc = -4; dc <= 4; dc++)
+        if (dr * dr + dc * dc <= rad * rad && g[r + dr]?.[c + dc] === '.') g[r + dr][c + dc] = opt.hazard;
+    }
+  }
+  const S = { south: [rows - 5, Math.floor(cols / 2)], north: [4, Math.floor(cols / 2)], east: [Math.floor(rows / 2), cols - 5], west: [Math.floor(rows / 2), 4] }[opt.start ?? 'south'];
+  for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) g[S[0] + dr][S[1] + dc] = '.';
+  const res = finishArea(g, rnd, S, { nextFar: true, noNext: !!opt.noNext, groups: opt.groups ?? 28, groupGap: 6, rifts: opt.rifts ?? 3 });
+  // 危険な床でも歩いて渡れる（つながりは壁だけで判定済み）。地域の割り当て
+  const z = smoothField(rnd, rows, cols, opt.zoneCell ?? 10);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    if (!res.regions[r][c]) continue;
+    for (const [key, th] of opt.zones ?? []) if (z(r, c) > th && Math.abs(r - S[0]) + Math.abs(c - S[1]) > 8) res.regions[r][c] = key;
+  }
+  return res;
+}
+
+// ====================================================================== 次元の亀裂
+// layout: arena（円形の闘技場）/ halls（連なる広間）/ maze（迷い路）/ vault（宝物庫）/ nest（巣穴）
+// B 帰り道の門 / X 亀裂の主 / Q 宝箱 / m 魔物の群れ
+export function riftRoom(seed, opt = {}) {
+  const rnd = seededRandom(seed);
+  const layout = opt.layout ?? 'arena';
+  let g, B, X;
+  if (layout === 'arena') {
+    const N = 25, C = 12;
+    g = makeGrid(N, N);
+    for (let r = 1; r < N - 1; r++) for (let c = 1; c < N - 1; c++) if (Math.hypot(r - C, c - C) <= 10.5) g[r][c] = '.';
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; g[Math.round(C + Math.sin(a) * 6)][Math.round(C + Math.cos(a) * 6)] = 'P'; }   // 柱
+    B = [C + 9, C]; X = [C - 3, C];
+    for (const [r, c] of [[C - 6, C - 5], [C - 6, C + 5], [C, C - 8], [C, C + 8], [C + 4, C - 5], [C + 4, C + 5]]) g[r][c] = 'm';
+  } else if (layout === 'halls') {
+    const rooms = 4, RH = 9, RW = 11, N = 3 + rooms * (RH + 3);
+    g = makeGrid(N, RW + 4);
+    const mid = Math.floor((RW + 4) / 2);
+    for (let k = 0; k < rooms; k++) {
+      const top = 2 + k * (RH + 3);
+      for (let r = top; r < top + RH; r++) for (let c = 2; c < 2 + RW; c++) g[r][c] = '.';
+      if (k < rooms - 1) for (let r = top + RH; r < top + RH + 3; r++) for (let c = mid - 1; c <= mid + 1; c++) g[r][c] = '.';
+      if (k > 0) { g[top + 3][mid - 3] = 'm'; g[top + 5][mid + 3] = 'm'; }
+    }
+    // 下から上へ進む：いちばん下の広間に帰り道、いちばん上の広間に亀裂の主
+    B = [N - 4, mid]; X = [4, mid];
+  } else if (layout === 'maze') {
+    const N = 31;
+    g = makeGrid(N, N);
+    carveMaze(g, [1, 1], (r, c) => r % 2 === 1 && c % 2 === 1 && r < N - 1 && c < N - 1, rnd, 0.18, 0.1);
+    // 通路を少し広げる
+    const gg = g.map(row => row.slice());
+    for (let r = 1; r < N - 1; r++) for (let c = 1; c < N - 1; c++) if (g[r][c] === '#' && rnd() < 0.18 && r % 2 + c % 2 === 1) gg[r][c] = '.';
+    g = gg;
+    B = [N - 2, N - 2]; X = [1, 1];
+    for (let r = 5; r < N - 2; r += 6) for (let c = 5; c < N - 2; c += 8) if (g[r][c] === '.') g[r][c] = 'm';
+  } else if (layout === 'vault') {
+    const N = 21, C = 10;
+    g = makeGrid(N, N);
+    for (let r = 2; r < N - 2; r++) for (let c = 2; c < N - 2; c++) g[r][c] = '.';
+    for (let r = 5; r < N - 5; r++) for (const c of [6, 14]) if (r !== C) g[r][c] = '#';   // 宝物庫の仕切り
+    B = [N - 3, C]; X = [6, C];
+    for (const [r, c] of [[3, 3], [3, 17], [8, 3], [8, 17], [12, 3], [12, 17], [16, 4], [16, 16], [4, 9], [4, 11]]) g[r][c] = 'Q';
+    for (const [r, c] of [[10, 8], [10, 12], [14, 10]]) g[r][c] = 'm';
+  } else {   // nest
+    const N = 45;
+    g = makeGrid(N, N);
+    for (let r = 1; r < N - 1; r++) for (let c = 1; c < N - 1; c++) g[r][c] = rnd() < 0.42 ? '#' : '.';
+    for (let it = 0; it < 5; it++) {
+      const ng = makeGrid(N, N);
+      for (let r = 1; r < N - 1; r++) for (let c = 1; c < N - 1; c++) {
+        let n = 0; for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (g[r + dr][c + dc] === '#') n++;
+        ng[r][c] = n >= 5 ? '#' : '.';
+      }
+      g = ng;
+    }
+    B = [N - 4, Math.floor(N / 2)]; X = [4, Math.floor(N / 2)];
+    for (const [r, c] of [B, X]) for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) g[r + dr][c + dc] = '.';
+    // 帰り道から主の巣までの道を掘る
+    for (let r = X[0]; r <= B[0]; r++) for (const dc of [-1, 0, 1]) g[r][X[1] + dc] = '.';
+  }
+  g[B[0]][B[1]] = 'B';
+  g[X[0]][X[1]] = 'X';
+  keepConnected(g, B);
+  const d = distances(g, B);
+  if (layout === 'nest') for (const [r, c] of scatter(g, rnd, 14, 5, (r, c) => d[r][c] > 6)) g[r][c] = 'm';
+  const rows = g.length, cols = g[0].length;
+  const regions = makeGrid(rows, cols, null);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (g[r][c] !== '#') regions[r][c] = 'main';
+  return { map: toRows(g), regions, arrivals: {}, prevCells: {} };
+}
+
+export const GENERATORS = { crystalCave, canyon, deadland, desert, forest, pilgrimRoad, openField, riftRoom };

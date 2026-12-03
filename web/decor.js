@@ -86,6 +86,29 @@ function floaters(root, ctx, cells, count, color, size, opts = {}) {
     if (opts.blink) mat.opacity = 0.5 + Math.sin(t * 2.3) * 0.3;
   });
 }
+// 降る雪（上から下へ落ち、下まで来たら上へ戻る）
+function snowfall(root, ctx, cells, count, size, speed) {
+  if (!cells.length) return;
+  const { rnd, cellCenter, T } = ctx;
+  const n = Math.min(count, cells.length * 6);
+  const pos = new Float32Array(n * 3), ph = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = cellCenter(...pick(rnd, cells));
+    pos[i * 3] = p.x + (rnd() - 0.5) * T; pos[i * 3 + 1] = rnd() * 9; pos[i * 3 + 2] = p.z + (rnd() - 0.5) * T; ph[i] = rnd() * 6;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, size, sizeAttenuation: true, transparent: true, opacity: 0.9, depthWrite: false, map: dotTexture() }));
+  root.add(pts);
+  ctx.anims.push((dt, t) => {
+    for (let i = 0; i < n; i++) {
+      pos[i * 3 + 1] -= dt * speed * (0.7 + (ph[i] % 1) * 0.6);
+      pos[i * 3] += Math.sin(t + ph[i]) * dt * speed * 0.5;
+      if (pos[i * 3 + 1] < 0) pos[i * 3 + 1] += 9;
+    }
+    geo.attributes.position.needsUpdate = true;
+  });
+}
 let dotTex = null;
 function dotTexture() {
   if (dotTex) return dotTex;
@@ -226,6 +249,63 @@ const DECOR = {
     inst(root, new THREE.IcosahedronGeometry(1, 0), flatMat(0xffffff), bush, (it, o) => { o.position.set(it.p.x, it.s * 0.6, it.p.z); o.scale.set(it.s * 1.3, it.s, it.s * 1.3); });
     mushrooms(root, ctx, open, Math.floor(open.length * 0.06), 0x6affc8);
     floaters(root, ctx, open, 220, 0xd8ff7a, 0.1, { amp: 1.2, speed: 0.5, blink: true });
+  },
+  // 第4層 凍てつく峡谷：氷の柱、雪のかたまり、降る雪（吹雪の谷は濃く）
+  ice(root, ctx) {
+    const { rnd } = ctx;
+    const open = openCells(ctx);
+    const icicles = ctx.floorCells.filter(([r, c]) => nextToWall(ctx, r, c) && rnd() < 0.3).map(cell => ({ p: jitter(ctx, cell, 0.9), l: 0.5 + rnd() * 1.6, color: shade(0xbfe8ff, rnd) }));
+    inst(root, new THREE.ConeGeometry(0.28, 1, 5), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 }), icicles,
+      (it, o) => { o.position.set(it.p.x, it.l / 2, it.p.z); o.scale.set(1, it.l, 1); });
+    const drifts = open.filter(() => rnd() < 0.15).map(cell => ({ p: jitter(ctx, cell, 0.8), s: 0.5 + rnd() * 1.0 }));
+    inst(root, new THREE.SphereGeometry(1, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), flatMat(0xf4f8ff), drifts, (it, o) => { o.position.set(it.p.x, 0, it.p.z); o.scale.set(it.s * 1.4, it.s * 0.35, it.s); });
+    const bliz = open.filter(([r, c]) => ctx.regions?.[r]?.[c] === 'blizzard');
+    snowfall(root, ctx, open, 1400, 0.12, 1.2);
+    snowfall(root, ctx, bliz, 1800, 0.16, 3.0);
+    mist(root, ctx, bliz, Math.floor(bliz.length * 0.06), 0xffffff, 0.22);
+  },
+  // 第5層 灼熱の坑道：舞い上がる火の粉、黒い岩、煙
+  lava(root, ctx) {
+    const { rnd } = ctx;
+    const open = openCells(ctx);
+    pebbles(root, ctx, open, Math.floor(open.length * 0.5), 0x2a1a14);
+    const lava = ctx.floorCells.filter(([r, c]) => ctx.grid[r][c] === 'L');
+    floaters(root, ctx, lava.length ? lava : open, 400, 0xff7a2a, 0.1, { amp: 1.0, speed: 0.6, yMin: 0.2, yRange: 3.5, blink: true });
+    mist(root, ctx, lava, Math.floor(lava.length * 0.15), 0x4a2a20, 0.2);
+    const st = ctx.floorCells.filter(() => rnd() < 0.2).map(cell => ({ p: jitter(ctx, cell, 0.9), l: 0.4 + rnd() * 1.2, color: shade(0x2a1a14, rnd) }));
+    inst(root, new THREE.ConeGeometry(0.25, 1, 5), flatMat(0xffffff), st, (it, o) => { o.position.set(it.p.x, ctx.wallH - it.l / 2, it.p.z); o.rotation.x = Math.PI; o.scale.set(1, it.l, 1); });
+  },
+  // 第6層 沈んだ王都：崩れた石材、旗、呪われた区画の紫の霧と光
+  ruin(root, ctx) {
+    const { rnd } = ctx;
+    const open = openCells(ctx);
+    const blocks = open.filter(() => rnd() < 0.12).map(cell => ({ p: jitter(ctx, cell, 0.8), s: 0.3 + rnd() * 0.5, color: shade(0x7a7680, rnd) }));
+    inst(root, new THREE.BoxGeometry(1, 1, 1), flatMat(0xffffff), blocks, (it, o) => { o.position.set(it.p.x, it.s * 0.4, it.p.z); o.rotation.set(rnd() * 0.5, rnd() * 3, rnd() * 0.5); o.scale.set(it.s * 1.6, it.s, it.s); }, { cast: true });
+    const banners = ctx.floorCells.filter(([r, c]) => nextToWall(ctx, r, c) && rnd() < 0.05).map(cell => ({ p: jitter(ctx, cell, 0.5), color: shade(0x5a1a3a, rnd) }));
+    inst(root, new THREE.PlaneGeometry(0.8, 2.2), new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide, roughness: 1 }), banners, (it, o) => { o.position.set(it.p.x, 2.6, it.p.z); o.rotation.y = rnd() * 3; });
+    const cursed = open.filter(([r, c]) => ctx.regions?.[r]?.[c] === 'cursed');
+    mist(root, ctx, cursed, Math.floor(cursed.length * 0.08), 0x8a4aff, 0.2);
+    floaters(root, ctx, cursed, 220, 0xb07cff, 0.12, { amp: 1.2, speed: 0.4, blink: true });
+    deadTrees(root, ctx, open, Math.floor(open.length * 0.02), 0x2a2228);
+  },
+  // 第7層 天空の庭園：花、草むら、浮かぶ雲、風に舞う花びら
+  sky(root, ctx) {
+    const { rnd } = ctx;
+    const open = openCells(ctx);
+    grass(root, ctx, open, Math.floor(open.length * 0.7), 0x6aa84a);
+    const flowers = open.filter(() => rnd() < 0.2).map(cell => ({ p: jitter(ctx, cell, 0.9), s: 0.08 + rnd() * 0.08, color: [0xff9ad8, 0xffffff, 0xffe08a, 0x9ad8ff][Math.floor(rnd() * 4)] }));
+    inst(root, new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x222222 }), flowers, (it, o) => { o.position.set(it.p.x, 0.25, it.p.z); o.scale.setScalar(it.s); });
+    const clouds = []; for (let i = 0; i < 40; i++) { const [r, c] = pick(rnd, ctx.floorCells); const p = ctx.cellCenter(r, c); clouds.push({ p, y: 14 + rnd() * 16, s: 4 + rnd() * 6 }); }
+    inst(root, new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, roughness: 1, fog: false }), clouds,
+      (it, o) => { o.position.set(it.p.x, it.y, it.p.z); o.scale.set(it.s * 1.8, it.s * 0.5, it.s); });
+    const gale = open.filter(([r, c]) => ctx.regions?.[r]?.[c] === 'gale');
+    floaters(root, ctx, gale.length ? gale : open, 300, 0xffd8f0, 0.08, { amp: 3, speed: 1.2 });
+  },
+  // 次元の亀裂：漂う紫の光
+  rift(root, ctx) {
+    const open = openCells(ctx);
+    pebbles(root, ctx, open, Math.floor(open.length * 0.3), 0x3a2a4a);
+    floaters(root, ctx, open, 200, ctx.lighting?.torchColor ?? 0xd06bff, 0.1, { amp: 0.8, speed: 0.4, blink: true });
   },
   // 巡礼者の道：フィールドごとに違う飾り
   pilgrim(root, ctx) {

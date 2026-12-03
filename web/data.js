@@ -780,3 +780,538 @@ export const NEW_GAME = {
   patch: 0,           // 工房で防具を補強した回数
   forge: 0, plate: 0, masterwork: 0, masterguard: 0,   // 上の等級の略奪者の装備を使った強化の回数
 };
+
+// ====================================================================== 拡張：第4〜7層・亀裂・精髄・装備・実績
+// ------------------------------------------------------------------ 追加のパッシブ（精髄・装身具の効果）
+// hpMultiplier 最大HP の倍率 / hpFlat 最大HP + / attackFlat 攻撃力 + / staminaRegenMultiplier スタミナ回復の倍率
+// critBonus 会心率 + / lifeSteal 与えたダメージのこの割合だけ回復 / hpRegen 毎秒、最大HP のこの割合だけ回復
+// reach 攻撃の届く距離 +m / attackSpeed 攻撃の間隔の倍率 / lowHpDamage HP 30% 以下のとき与ダメージの倍率
+// poiseDamage 体勢を崩す力の倍率 / pierce 敵の防御を無視する量 / ghostTouch 通常攻撃が霊体に効く
+// coldResist 寒さ / heatResist 熱 / curseResist 呪い / windResist 突風 に強い / darkSight 暗闇でも少し見える / capacityBonus 魂の器 +
+Object.assign(PASSIVES, {
+  thick_hide: { name: '分厚い皮', description: '最大HP +10%。', hpMultiplier: 1.1 },
+  second_wind: { name: '息継ぎ', description: 'スタミナの回復 +30%。', staminaRegenMultiplier: 1.3 },
+  keen_eye: { name: '鷹の目', description: '会心率 +8%。', critBonus: 0.08 },
+  blood_drinker: { name: '血を啜る者', description: '与えたダメージの 4% だけ HP を回復する。', lifeSteal: 0.04 },
+  regeneration: { name: '再生', description: '毎秒、最大HP の 0.5% を回復する。', hpRegen: 0.005 },
+  long_arm: { name: '長い腕', description: '攻撃の届く距離 +0.5m。', reach: 0.5 },
+  frost_blood: { name: '凍てつく血', description: '寒さに強い（吹雪の中でも弱らない）。受けるダメージ -5%。', coldResist: true, damageTakenMultiplier: 0.95 },
+  fire_heart: { name: '炎の心臓', description: '熱に強い（溶岩の熱を 4 分の 1 に抑える）。', heatResist: true },
+  holy_mind: { name: '聖なる心', description: '呪いに強い（呪われた地で HP が削られない）。', curseResist: true },
+  night_eye: { name: '夜目', description: '暗闇でも少し先まで見える。', darkSight: true },
+  quick_hands: { name: '早業', description: '攻撃の間隔 -15%。', attackSpeed: 0.85 },
+  iron_will: { name: '鉄の意志', description: '怯み -40%、受けるダメージ -5%。', flinchMultiplier: 0.6, damageTakenMultiplier: 0.95 },
+  berserker: { name: '狂戦士', description: 'HP が 30% 以下のとき、与えるダメージ +35%。', lowHpDamage: 1.35 },
+  treasure_nose: { name: '宝の嗅覚', description: '倒した敵の魔石が 1 個増える。', extraStones: 1 },
+  feather_step: { name: '羽の足取り', description: '移動速度 +8%、スタミナの回復 +15%。', moveSpeedMultiplier: 1.08, staminaRegenMultiplier: 1.15 },
+  crushing_blow: { name: '粉砕の一撃', description: '敵の体勢を崩す力 +50%。', poiseDamage: 1.5 },
+  armor_breaker: { name: '鎧砕き', description: '敵の防御を 6 無視する。', pierce: 6 },
+  spirit_touch: { name: '霊触', description: '通常攻撃が霊体にも効く。', ghostTouch: true },
+  giant_strength: { name: '巨人の膂力', description: '近接攻撃のダメージ +15%、移動速度 -5%。', meleeDamageMultiplier: 1.15, moveSpeedMultiplier: 0.95 },
+  wind_walker: { name: '風渡り', description: '突風に押されない。移動速度 +5%。', windResist: true, moveSpeedMultiplier: 1.05 },
+  dragon_scale: { name: '竜鱗', description: '受けるダメージ -12%、熱に強い。', damageTakenMultiplier: 0.88, heatResist: true },
+  soul_vessel: { name: '魂の深淵', description: '魂の器 +1。', capacityBonus: 1 },
+  storm_body: { name: '雷身', description: '移動速度 +10%、会心率 +5%。', moveSpeedMultiplier: 1.1, critBonus: 0.05 },
+  undying: { name: '不死身', description: '最大HP +20%、毎秒 0.3% 回復。', hpMultiplier: 1.2, hpRegen: 0.003 },
+});
+
+// ------------------------------------------------------------------ 追加のアクティブスキル
+// type: melee（arcDeg 360 で周囲すべて）/ dash（前方へ突進。damageMultiplier があれば通り道の敵を斬る。突進中は無敵）
+//       heal（最大HP の heal 割合を回復）/ buff（duration 秒、与ダメージ attackMultiplier 倍・移動 speedMultiplier 倍）
+//       bolt（前方へ一直線に放つ。range m 先まで。pierce なら貫通）/ nova（周囲 radius m に damageMultiplier 倍。stunTime でひるませ、lifeSteal で回復）
+//       guard（duration 秒、受けるダメージ damageTakenMultiplier 倍）
+Object.assign(ACTIVE_SKILLS, {
+  whirlwind: { name: '旋風斬り', short: '旋風', description: '大剣を振り回し、周囲 2.8m の敵すべてに 1.6 倍のダメージ。', type: 'melee', cooldown: 8, staminaCost: 20, damageMultiplier: 1.6, range: 2.8, arcDeg: 360, color: 0xc8e8ff },
+  cleave: { name: '薙ぎ払い', short: '薙ぎ', description: '前方の広い範囲（160°）に 2 倍のダメージ。', type: 'melee', cooldown: 7, staminaCost: 15, damageMultiplier: 2.0, range: 2.8, arcDeg: 160, color: 0xff9a6a },
+  crushing_slam: { name: '叩き潰し', short: '潰し', description: '狭い範囲に 3.2 倍の重い一撃。', type: 'melee', cooldown: 10, staminaCost: 18, damageMultiplier: 3.2, range: 3.0, arcDeg: 60, color: 0xd8a060 },
+  charge_dash: { name: '猪突', short: '突進', description: '前方へ 7m 突進し、通り道の敵に 1.5 倍のダメージ。突進中は無敵。', type: 'dash', cooldown: 9, staminaCost: 18, distance: 7, damageMultiplier: 1.5, color: 0xffc06a },
+  shadow_step: { name: '影渡り', short: '影', description: '前方へ 6m 瞬時に移動する（その間は無敵）。', type: 'dash', cooldown: 6, staminaCost: 12, distance: 6, color: 0x9a7aff },
+  heal_light: { name: '癒やしの光', short: '癒', description: '最大HP の 30% を回復する。', type: 'heal', cooldown: 30, staminaCost: 10, heal: 0.3, color: 0x9aff9a },
+  troll_regen: { name: '異常再生', short: '再生', description: '最大HP の 55% を回復する。', type: 'heal', cooldown: 50, staminaCost: 20, heal: 0.55, color: 0x6ad86a },
+  war_cry: { name: '雄叫び', short: '雄叫', description: '10 秒間、与えるダメージ 1.4 倍。', type: 'buff', cooldown: 30, staminaCost: 10, duration: 10, attackMultiplier: 1.4, color: 0xff6a4a },
+  frenzy: { name: '狂奔', short: '狂奔', description: '8 秒間、与えるダメージ 1.25 倍・移動速度 1.25 倍。', type: 'buff', cooldown: 25, staminaCost: 10, duration: 8, attackMultiplier: 1.25, speedMultiplier: 1.25, color: 0xff8ad8 },
+  frost_breath: { name: '凍える息', short: '凍息', description: '周囲 6m の敵に 1.2 倍のダメージを与え、2 秒間ひるませる。', type: 'nova', cooldown: 16, staminaCost: 18, radius: 6, damageMultiplier: 1.2, stunTime: 2, color: 0xa8e8ff },
+  earthquake: { name: '地鳴り', short: '地鳴', description: '周囲 7m の敵に 1.8 倍のダメージを与え、1 秒間ひるませる。', type: 'nova', cooldown: 20, staminaCost: 25, radius: 7, damageMultiplier: 1.8, stunTime: 1, color: 0xc89a5a },
+  soul_drain: { name: '魂喰らい', short: '魂喰', description: '周囲 5m の敵に 1.2 倍のダメージ。与えたダメージの半分を回復する。', type: 'nova', cooldown: 18, staminaCost: 15, radius: 5, damageMultiplier: 1.2, lifeSteal: 0.5, color: 0xd06bff },
+  meteor: { name: '星落とし', short: '星', description: '周囲 8m の敵に 3 倍のダメージを与え、2 秒間ひるませる。', type: 'nova', cooldown: 60, staminaCost: 35, radius: 8, damageMultiplier: 3.0, stunTime: 2, color: 0xffe08a },
+  fire_bolt: { name: '火球', short: '火球', description: '前方 14m へ火の玉を放ち、最初に当たった敵に 2.2 倍のダメージ。', type: 'bolt', cooldown: 5, staminaCost: 12, range: 14, damageMultiplier: 2.2, color: 0xff7a2a },
+  lightning: { name: '雷撃', short: '雷', description: '前方 18m を一直線に貫き、当たった敵すべてに 1.8 倍のダメージ。', type: 'bolt', cooldown: 9, staminaCost: 18, range: 18, damageMultiplier: 1.8, pierce: true, color: 0xfff27a },
+  piercing_lance: { name: '貫きの槍', short: '貫槍', description: '前方 10m を貫き、当たった敵すべてに 2.8 倍のダメージ。', type: 'bolt', cooldown: 12, staminaCost: 20, range: 10, damageMultiplier: 2.8, pierce: true, color: 0xe8f0ff },
+  wind_blade: { name: '風の刃', short: '風刃', description: '前方 16m へ風の刃を飛ばし、最初に当たった敵に 1.6 倍のダメージ。', type: 'bolt', cooldown: 4, staminaCost: 8, range: 16, damageMultiplier: 1.6, color: 0xb8ffd8 },
+  iron_wall: { name: '鉄壁', short: '鉄壁', description: '5 秒間、受けるダメージを 80% 減らす。', type: 'guard', cooldown: 22, staminaCost: 0, duration: 5, damageTakenMultiplier: 0.2, color: 0xa8b0c0 },
+  bark_skin: { name: '樹皮の守り', short: '樹皮', description: '12 秒間、受けるダメージを 45% 減らす。', type: 'guard', cooldown: 30, staminaCost: 0, duration: 12, damageTakenMultiplier: 0.55, color: 0x8a6a3a },
+});
+
+// ------------------------------------------------------------------ 追加の精髄
+// 精髄の等級（rank）は元の魔物の等級と同じ。容量（cost）は等級が高いほど大きい
+export const ESSENCE_COST = { 9: 1, 8: 2, 7: 3, 6: 3, 5: 4, 4: 4, 3: 5, 2: 5, 1: 6 };
+function ess(id, name, rank, statBonus, passiveSkill, activeSkill, color) {
+  return { id, name, rank, cost: ESSENCE_COST[rank], statBonus, passiveSkill, activeSkill, color };
+}
+Object.assign(ESSENCES, {
+  // 第1〜3層の魔物
+  essence_gnome: ess('essence_gnome', 'ノームの精髄', 9, { VIT: 1, MND: 2 }, 'treasure_nose', 'bark_skin', 0xd9a77a),
+  essence_ghoul: ess('essence_ghoul', 'グールの精髄', 9, { STR: 2, VIT: 1 }, 'blood_drinker', 'cleave', 0x8c948a),
+  essence_skeleton: ess('essence_skeleton', 'スケルトンの精髄', 9, { VIT: 2, MND: 1 }, 'iron_will', 'iron_wall', 0xe6e0cc),
+  essence_kobold: ess('essence_kobold', 'コボルドの精髄', 9, { AGI: 3 }, 'feather_step', 'shadow_step', 0x9a7a5a),
+  essence_banshee: ess('essence_banshee', 'バンシーの精髄', 9, { MND: 3, MAG: 1 }, 'night_eye', 'frost_breath', 0xb8c8e8),
+  essence_fairy: ess('essence_fairy', 'フェアリーの精髄', 9, { MAG: 2, MND: 2 }, 'second_wind', 'heal_light', 0xbfffd8),
+  essence_wraith: ess('essence_wraith', 'レイスの精髄', 9, { AGI: 2, MND: 2 }, 'spirit_touch', 'wind_blade', 0x6a7a9a),
+  essence_boar: ess('essence_boar', '角猪の精髄', 9, { STR: 2, VIT: 2 }, 'thick_hide', 'charge_dash', 0x8a5a30),
+  essence_bear: ess('essence_bear', '月輪岩熊の精髄', 9, { STR: 3, VIT: 3 }, 'giant_strength', 'crushing_slam', 0x3a3a44),
+  essence_saber: ess('essence_saber', 'サーベルタイガーの精髄', 8, { AGI: 3, STR: 2 }, 'keen_eye', 'cleave', 0xc08a3a),
+  essence_werewolf: ess('essence_werewolf', 'ウェアウルフの精髄', 8, { STR: 3, AGI: 2 }, 'regeneration', 'frenzy', 0xffd24a),
+  essence_fiend: ess('essence_fiend', 'デスフィーンドの精髄', 8, { STR: 4 }, 'berserker', 'soul_drain', 0xff3a3a),
+  essence_sandworm: ess('essence_sandworm', 'サンドワームの精髄', 8, { VIT: 4, STR: 1 }, 'thick_hide', 'earthquake', 0xc9a46a),
+  essence_owlbear: ess('essence_owlbear', 'アウルベアの精髄', 8, { STR: 3, VIT: 2 }, 'crushing_blow', 'whirlwind', 0x7a6040),
+  essence_dryad: ess('essence_dryad', 'ドライアドの精髄', 8, { MAG: 3, MND: 3 }, 'regeneration', 'heal_light', 0x8ac87a),
+  essence_orc: ess('essence_orc', 'オーク戦士の精髄', 8, { STR: 4, VIT: 1 }, 'long_arm', 'war_cry', 0x6f7f3c),
+  essence_dullahan: ess('essence_dullahan', 'デュラハンの精髄', 7, { VIT: 4, STR: 3 }, 'crushing_blow', 'piercing_lance', 0x3a3a46),
+  essence_hobgoblin: ess('essence_hobgoblin', 'ホブゴブリンの精髄', 7, { STR: 5, VIT: 2 }, 'giant_strength', 'war_cry', 0x5a8a3a),
+  essence_troll: ess('essence_troll', 'ハーフトロールの精髄', 7, { VIT: 6, STR: 2 }, 'regeneration', 'troll_regen', 0x6a7a5a),
+  essence_cannibal: ess('essence_cannibal', '人喰い樹の精髄', 7, { VIT: 5, STR: 3 }, 'blood_drinker', 'whirlwind', 0x3a2a20),
+  essence_death_knight: ess('essence_death_knight', 'デスナイトの精髄', 6, { VIT: 6, STR: 5 }, 'armor_breaker', 'iron_wall', 0x2a2a36),
+  essence_orc_hero: ess('essence_orc_hero', 'オークヒーローの精髄', 5, { STR: 8, VIT: 5 }, 'berserker', 'earthquake', 0xffd24a),
+  essence_death_worm: ess('essence_death_worm', 'デスワームの精髄', 5, { VIT: 9, STR: 4 }, 'undying', 'earthquake', 0x6a3a5a),
+  essence_orc_lord: ess('essence_orc_lord', 'オークロードの精髄', 2, { STR: 16, VIT: 12, AGI: 3 }, 'giant_strength', 'meteor', 0xff2a2a),
+  // 第4層 凍てつく峡谷
+  essence_frost_wolf: ess('essence_frost_wolf', '氷牙狼の精髄', 7, { AGI: 5, VIT: 2 }, 'frost_blood', 'frost_breath', 0xa8e0ff),
+  essence_yeti: ess('essence_yeti', 'イエティの精髄', 6, { STR: 6, VIT: 5 }, 'frost_blood', 'crushing_slam', 0xe8f0f8),
+  essence_ice_golem: ess('essence_ice_golem', '氷のゴーレムの精髄', 6, { VIT: 8, STR: 3 }, 'iron_will', 'iron_wall', 0x9ad8ff),
+  essence_frost_giant: ess('essence_frost_giant', '霜の巨人の精髄', 4, { STR: 10, VIT: 9 }, 'giant_strength', 'frost_breath', 0x6ab8ff),
+  // 第5層 灼熱の坑道
+  essence_salamander: ess('essence_salamander', 'サラマンダーの精髄', 6, { AGI: 5, MAG: 3 }, 'fire_heart', 'fire_bolt', 0xff7a3a),
+  essence_hellhound: ess('essence_hellhound', 'ヘルハウンドの精髄', 5, { AGI: 6, STR: 5 }, 'quick_hands', 'charge_dash', 0xff4a1a),
+  essence_magma_golem: ess('essence_magma_golem', '溶岩ゴーレムの精髄', 5, { VIT: 10, STR: 5 }, 'fire_heart', 'earthquake', 0xff8a2a),
+  essence_lava_drake: ess('essence_lava_drake', '溶岩竜の精髄', 3, { STR: 13, VIT: 12, MAG: 4 }, 'dragon_scale', 'meteor', 0xff5a1a),
+  // 第6層 沈んだ王都
+  essence_fallen_knight: ess('essence_fallen_knight', '堕ちた騎士の精髄', 5, { STR: 7, VIT: 6 }, 'armor_breaker', 'piercing_lance', 0x5a5a6a),
+  essence_gargoyle: ess('essence_gargoyle', 'ガーゴイルの精髄', 4, { VIT: 11, STR: 4 }, 'iron_will', 'bark_skin', 0x7a7a72),
+  essence_lich: ess('essence_lich', 'リッチの精髄', 4, { MAG: 10, MND: 8 }, 'holy_mind', 'soul_drain', 0x9a7aff),
+  essence_shadow: ess('essence_shadow', '影の精髄', 4, { AGI: 9, MND: 4 }, 'night_eye', 'shadow_step', 0x2a1a3a),
+  essence_ghost_king: ess('essence_ghost_king', '亡霊王の精髄', 2, { STR: 12, VIT: 12, MND: 10 }, 'soul_vessel', 'soul_drain', 0xb0a0ff),
+  // 第7層 天空の庭園
+  essence_harpy: ess('essence_harpy', 'ハーピーの精髄', 4, { AGI: 10, STR: 3 }, 'wind_walker', 'wind_blade', 0xd8c8a8),
+  essence_griffon: ess('essence_griffon', 'グリフォンの精髄', 3, { AGI: 11, STR: 8 }, 'keen_eye', 'charge_dash', 0xd8a84a),
+  essence_storm: ess('essence_storm', '嵐の精霊の精髄', 3, { MAG: 12, AGI: 6 }, 'storm_body', 'lightning', 0xfff27a),
+  essence_treant: ess('essence_treant', 'トレントの精髄', 3, { VIT: 16, STR: 6 }, 'undying', 'bark_skin', 0x5a8a3a),
+  essence_sky_dragon: ess('essence_sky_dragon', '天竜の精髄', 1, { STR: 18, VIT: 18, AGI: 8, MAG: 8 }, 'dragon_scale', 'meteor', 0x8ad8ff),
+});
+
+// ------------------------------------------------------------------ 第4〜7層の魔物
+const ICE = { stone: 0xb8e0f0, dark: 0x7aa8c8, glow: 0x7ff0ff };
+const LAVA = { stone: 0x4a2a20, dark: 0x2a1410, glow: 0xff6a1a };
+const KNIGHT = { skin: 0x2a2a30, cloth: 0x1a1a24, armor: 0x4a4a58, head: 'helm', weapon: 'sword', shield: 0x3a3a48, shieldMetal: true, eye: 0x7ff0ff, size: 1.15 };
+Object.assign(MONSTERS, {
+  // ---- 第4層 凍てつく峡谷（7〜6 等級）
+  frost_wolf: mon('frost_wolf', '氷牙狼', 7, 'beast', { fur: 0xd8e8f0, dark: 0x8aa8c0, blade: 0xbfefff, eye: 0x7ff0ff, size: 1.1 }, { hp: 1.1, speed: 5.4, aggro: 15, range: 2.0, windup: 0.35, cd: 1.0, radius: 0.6, kb: 0.3, lunge: true }),
+  snow_ape: mon('snow_ape', '雪猿', 7, 'humanoid', { skin: 0xe8e8f0, cloth: 0xc8c8d8, head: 'wolf', weapon: 'claw', size: 1.3, build: 1.2, hunch: 0.25, eye: 0x7ab8ff }, { hp: 1.2, speed: 4.0, range: 1.9, kb: 0.4 }),
+  ice_beetle: mon('ice_beetle', '氷殻甲虫', 7, 'worm', { skin: 0x9ad8f0, dark: 0x4a7aa0, mouth: 0x1a2a4a, size: 1.0, segs: 4 }, { hp: 1.4, defense: 6, speed: 3.0, range: 1.9, windup: 0.6, radius: 0.7, kb: 0.7 }),
+  frost_wraith: mon('frost_wraith', '霜の亡霊', 7, 'spirit', { color: 0xc8f0ff, glow: 0x9ae8ff, style: 'cloak' }, { speed: 3.4, physImmune: true, ...MAGIC, ranged: { speed: 11, color: 0xbff4ff } }),
+  ice_golem: mon('ice_golem', '氷のゴーレム', 6, 'golem', ICE, { hp: 1.3, defense: 8, speed: 1.9, range: 2.3, windup: 0.85, cd: 1.9, radius: 0.85, kb: 0.9 }),
+  yeti: mon('yeti', 'イエティ', 6, 'humanoid', { skin: 0xf0f0f8, cloth: 0xd8d8e8, head: 'orc', weapon: 'claw', size: 1.7, build: 1.35, eye: 0x4a8aff }, { hp: 1.3, speed: 3.4, range: 2.3, windup: 0.55, radius: 0.8, kb: 0.7 }),
+  frost_mage: mon('frost_mage', '氷の魔術師', 6, 'humanoid', { skin: 0xb8d0e8, cloth: 0x3a5a8a, head: 'hood', weapon: 'staff', magic: 0x9ae8ff, eye: 0x9ae8ff }, { hp: 0.8, ...MAGIC, ranged: { speed: 13, color: 0x9ae8ff } }),
+  frost_giant: mon('frost_giant', '霜の巨人', 4, 'humanoid', { skin: 0x8ab8e0, cloth: 0x3a5a7a, armor: 0xb8d8f0, head: 'helm', weapon: 'club', weaponColor: 0xbfefff, size: 2.3, build: 1.4, eye: 0x7ff0ff, horns: 0xe8f8ff }, { hp: 1.2, speed: 3.0, aggro: 18, range: 3.0, windup: 0.7, radius: 1.1, kb: 1, defense: 6 }),
+  // ---- 第5層 灼熱の坑道（6〜5 等級）
+  fire_imp: mon('fire_imp', 'ファイアインプ', 6, 'humanoid', { skin: 0xc83a1a, cloth: 0x3a1a10, head: 'goblin', weapon: 'claw', size: 0.8, eye: 0xffd24a, horns: 0x2a1a10 }, { hp: 0.8, speed: 4.6, ...MAGIC, ranged: { speed: 13, color: 0xff7a2a }, aggro: 15 }),
+  salamander: mon('salamander', 'サラマンダー', 6, 'beast', { fur: 0xd8502a, dark: 0x6a1a0a, eye: 0xffe04a, tall: 0.5, long: 1.6, size: 1.1, fangs: true }, { hp: 1.1, speed: 4.2, range: 2.0, windup: 0.4, radius: 0.6, kb: 0.4, lunge: true }),
+  flame_spirit: mon('flame_spirit', '炎の精霊', 6, 'spirit', { style: 'wisp', color: 0xff7a2a, glow: 0xffd24a, size: 1.2 }, { speed: 3.6, physImmune: true, ...MAGIC, ranged: { speed: 12, color: 0xff9a3a } }),
+  dwarf_wraith: mon('dwarf_wraith', '坑夫の亡霊', 6, 'humanoid', { skin: 0x6a6a72, cloth: 0x3a3a42, armor: 0x5a5a62, head: 'helm', weapon: 'pick', size: 0.9, build: 1.3, beard: 0x8a8a92, eye: 0xff9a3a }, { hp: 1.3, defense: 5, speed: 3.0 }),
+  hellhound: mon('hellhound', 'ヘルハウンド', 5, 'beast', { fur: 0x2a1a1a, dark: 0x140a0a, blade: 0xff6a1a, eye: 0xff3a0a, size: 1.25, fangs: true }, { speed: 5.6, aggro: 16, range: 2.2, windup: 0.3, cd: 0.9, radius: 0.7, kb: 0.4, lunge: true }),
+  magma_golem: mon('magma_golem', '溶岩ゴーレム', 5, 'golem', { ...LAVA, size: 1.15 }, { hp: 1.3, defense: 9, speed: 1.9, range: 2.4, windup: 0.85, cd: 1.9, radius: 0.95, kb: 1 }),
+  lava_worm: mon('lava_worm', '溶岩蟲', 5, 'worm', { skin: 0xff6a1a, dark: 0x3a1408, mouth: 0xffd24a, size: 1.4, segs: 7 }, { speed: 3.8, range: 2.6, windup: 0.6, cd: 1.6, radius: 0.9, kb: 0.9 }),
+  lava_drake: mon('lava_drake', '溶岩竜', 3, 'beast', { fur: 0x6a1a0a, dark: 0x2a0a04, blade: 0xff8a2a, horns: 0x2a1a10, eye: 0xffd24a, size: 2.2, long: 1.4, fangs: true }, { hp: 1.1, speed: 4.2, aggro: 18, range: 3.2, windup: 0.6, cd: 1.4, radius: 1.3, kb: 1, defense: 8 }),
+  // ---- 第6層 沈んだ王都（5〜4 等級）
+  fallen_knight: mon('fallen_knight', '堕ちた騎士', 5, 'humanoid', KNIGHT, { speed: 3.4, range: 2.1, radius: 0.6, kb: 0.6, defense: 8 }),
+  royal_archer: mon('royal_archer', '王都の亡霊弓兵', 5, 'humanoid', { ...SKELETON, cloth: 0x3a2a5a, armor: 0x4a4a58, weapon: 'bow', eye: 0xd06bff }, { hp: 0.8, ...BOW, aggro: 16 }),
+  cursed_hound: mon('cursed_hound', '呪われた猟犬', 5, 'beast', { fur: 0x3a2a4a, dark: 0x1a1024, eye: 0xd06bff, fangs: true, size: 1.1 }, { speed: 5.4, range: 2.0, windup: 0.3, radius: 0.6, kb: 0.3, lunge: true }),
+  gargoyle: mon('gargoyle', 'ガーゴイル', 4, 'golem', { stone: 0x6a6a64, dark: 0x4a4a44, glow: 0xd06bff, size: 0.95 }, { defense: 10, speed: 3.2, range: 2.2, windup: 0.6, cd: 1.5, radius: 0.8, kb: 0.8 }),
+  shadow: mon('shadow', '影', 4, 'spirit', { color: 0x1a1024, glow: 0x6a3aff, style: 'cloak', opacity: 0.9 }, { speed: 4.2, physImmune: true, range: 1.8 }),
+  lich: mon('lich', 'リッチ', 4, 'humanoid', { ...SKELETON, cloth: 0x2a1a4a, head: 'skull', weapon: 'staff', magic: 0xd06bff, eye: 0xd06bff, cape: 0x1a0a2a, size: 1.15 }, { hp: 0.9, ...MAGIC, ranged: { speed: 13, color: 0xd06bff }, cd: 1.8 }),
+  ghost_king: mon('ghost_king', '亡霊王', 2, 'humanoid', { ...KNIGHT, armor: 0x6a5a9a, cloth: 0x2a1a4a, cape: 0x4a1a6a, eye: 0xd06bff, aura: 0x9a6aff, size: 1.9, horns: 0xe0d6c0, weaponGlow: 0xb07cff }, { speed: 3.6, aggro: 18, range: 2.8, radius: 0.9, kb: 1, defense: 10 }),
+  // ---- 第7層 天空の庭園（4〜3 等級）
+  harpy: mon('harpy', 'ハーピー', 4, 'spirit', { style: 'fairy', color: 0xd8c8a8, glow: 0xffe8b0, size: 1.4 }, { speed: 4.8, ...BOW, ranged: { speed: 16, color: 0xffe8b0 } }),
+  sky_knight: mon('sky_knight', '天空の騎士', 4, 'humanoid', { ...KNIGHT, armor: 0xd8e0f0, cloth: 0x3a5a9a, shield: 0xd8e0f0, eye: 0x9ae8ff, plume: 0x3a6aff, pauldron: 0xffd860 }, { speed: 3.6, range: 2.2, radius: 0.6, kb: 0.6, defense: 10 }),
+  cloud_golem: mon('cloud_golem', '雲のゴーレム', 4, 'golem', { stone: 0xe8f0f8, dark: 0xb8c8d8, glow: 0x9ae8ff, size: 1.2 }, { hp: 1.3, defense: 6, speed: 2.2, range: 2.5, windup: 0.8, cd: 1.8, radius: 1.0, kb: 1 }),
+  griffon: mon('griffon', 'グリフォン', 3, 'beast', { fur: 0xd8a84a, dark: 0xf0e8d8, horns: 0x3a2a1a, eye: 0xffd24a, size: 1.6, fangs: false }, { speed: 6.0, aggro: 18, range: 2.4, windup: 0.35, cd: 1.0, radius: 0.9, kb: 0.6, lunge: true }),
+  storm_spirit: mon('storm_spirit', '嵐の精霊', 3, 'spirit', { style: 'wisp', color: 0xfff27a, glow: 0xffffff, size: 1.3 }, { speed: 4.2, physImmune: true, ...MAGIC, ranged: { speed: 18, color: 0xfff27a } }),
+  treant: mon('treant', 'トレント', 3, 'tree', { bark: 0x5a4a30, leaf: 0x5a9a4a, eye: 0x9affff, size: 1.6 }, { hp: 1.5, speed: 2.0, range: 3.0, windup: 0.7, radius: 1.1, kb: 1, defense: 6 }),
+  sky_dragon: mon('sky_dragon', '天竜', 1, 'beast', { fur: 0x8ad8ff, dark: 0xe8f8ff, blade: 0xffffff, horns: 0xffe08a, eye: 0xffffff, size: 2.6, long: 1.5, fangs: true }, { speed: 5.0, aggro: 22, range: 3.6, windup: 0.6, cd: 1.3, radius: 1.5, kb: 1, defense: 12 }),
+});
+
+// 魔物 → 落とす精髄（確率は等級ごと。'rare' の強敵は高め）
+const ESSENCE_SOURCES = {
+  gnome: 'essence_gnome', ghoul: 'essence_ghoul', skeleton_warrior: 'essence_skeleton', kobold: 'essence_kobold', banshee: 'essence_banshee',
+  fairy: 'essence_fairy', wraith: 'essence_wraith', horned_boar: 'essence_boar', moon_bear: 'essence_bear', saber_tiger: 'essence_saber',
+  werewolf: 'essence_werewolf', death_fiend: 'essence_fiend', sandworm: 'essence_sandworm', owlbear: 'essence_owlbear', dryad: 'essence_dryad',
+  orc_warrior: 'essence_orc', dullahan: 'essence_dullahan', hobgoblin: 'essence_hobgoblin', half_troll: 'essence_troll', cannibal_tree: 'essence_cannibal',
+  death_knight: 'essence_death_knight', orc_hero: 'essence_orc_hero', death_worm: 'essence_death_worm', orc_lord: 'essence_orc_lord',
+  frost_wolf: 'essence_frost_wolf', yeti: 'essence_yeti', ice_golem: 'essence_ice_golem', frost_giant: 'essence_frost_giant',
+  salamander: 'essence_salamander', hellhound: 'essence_hellhound', magma_golem: 'essence_magma_golem', lava_drake: 'essence_lava_drake',
+  fallen_knight: 'essence_fallen_knight', gargoyle: 'essence_gargoyle', lich: 'essence_lich', shadow: 'essence_shadow', ghost_king: 'essence_ghost_king',
+  harpy: 'essence_harpy', griffon: 'essence_griffon', storm_spirit: 'essence_storm', treant: 'essence_treant', sky_dragon: 'essence_sky_dragon',
+};
+export const ESSENCE_CHANCE = { normal: 0.004, strong: 0.05 };   // strong：5 等級以上の希少な強敵（オークヒーロー・デスワーム・各層のまれな強敵）
+for (const [mid, eid] of Object.entries(ESSENCE_SOURCES)) {
+  const m = MONSTERS[mid];
+  if (m && !m.drops.length) m.drops = [{ essence: eid, chance: m.grade <= 5 && ESSENCES[eid].rank <= 5 && ['orc_hero', 'death_worm', 'orc_lord', 'frost_giant', 'lava_drake', 'ghost_king', 'sky_dragon'].includes(mid) ? ESSENCE_CHANCE.strong : ESSENCE_CHANCE.normal }];
+}
+
+// 新しい魔物の素材
+Object.assign(MATERIALS, {
+  frost_crystal: { name: '霜の結晶', price: 70 },
+  ice_fang: { name: '氷の牙', price: 90 },
+  salamander_scale: { name: '火蜥蜴の鱗', price: 120 },
+  magma_core: { name: '溶岩の核', price: 160 },
+  cursed_bone: { name: '呪われた骨', price: 140 },
+  knight_crest: { name: '騎士の紋章', price: 210 },
+  griffon_feather: { name: 'グリフォンの羽', price: 260 },
+  storm_crystal: { name: '嵐の結晶', price: 320 },
+  dragon_scale: { name: '竜の鱗', price: 1200, rare: 2 },
+  star_iron: { name: '星鉄の塊', price: 900, rare: 1 },
+});
+Object.assign(MAT_BY_KIND, {
+  ice: [['frost_crystal', 0.3], ['ice_fang', 0.15], ['beast_hide', 0.15]],
+  fire: [['salamander_scale', 0.25], ['magma_core', 0.15], ['ore_chunk', 0.2]],
+  ruin: [['cursed_bone', 0.3], ['knight_crest', 0.15], ['cursed_cloth', 0.15]],
+  sky: [['griffon_feather', 0.25], ['storm_crystal', 0.15], ['star_iron', 0.03]],
+  dragon: [['dragon_scale', 0.6], ['magma_core', 0.4]],
+});
+for (const id of ['frost_wolf', 'snow_ape', 'ice_beetle', 'frost_wraith', 'ice_golem', 'yeti', 'frost_mage', 'frost_giant']) MAT_KIND[id] = 'ice';
+for (const id of ['fire_imp', 'salamander', 'flame_spirit', 'dwarf_wraith', 'hellhound', 'magma_golem', 'lava_worm']) MAT_KIND[id] = 'fire';
+for (const id of ['fallen_knight', 'royal_archer', 'cursed_hound', 'gargoyle', 'shadow', 'lich', 'ghost_king']) MAT_KIND[id] = 'ruin';
+for (const id of ['harpy', 'sky_knight', 'cloud_golem', 'griffon', 'storm_spirit', 'treant']) MAT_KIND[id] = 'sky';
+for (const id of ['lava_drake', 'sky_dragon']) MAT_KIND[id] = 'dragon';
+
+// ------------------------------------------------------------------ 第4〜7層
+// hazard（地域の危険）：chill 吹雪（スタミナの回復 ×0.4・移動 ×0.85）/ heat 熱気（溶岩 L の上で毎秒 最大HP の 8%）/
+//   curse 呪い（毎秒 最大HP の 1%。HP 25% までしか減らない）/ gale 突風（ときどき強い風に押される）
+// 対策：精髄・装身具の耐性（coldResist / heatResist / curseResist / windResist）か、道具（火酒・耐火の軟膏・清めの水）。道具は危険な場所に入ると自動で使う
+export const HAZARDS = {
+  chill: { name: '吹雪', item: 'warmDrink', resist: 'coldResist', staminaRegen: 0.4, speed: 0.85,
+    enter: '吹雪の中に入った。体が冷えて動きが鈍る……。', protected: '火酒で体を温めている。' },
+  heat: { name: '溶岩', item: 'fireSalve', resist: 'heatResist', lavaDamage: 0.08, resisted: 0.25,
+    enter: '溶岩の熱気が肌を焼く。溶岩の上を歩くと大やけどする！', protected: '耐火の軟膏が熱を防いでいる。' },
+  curse: { name: '呪い', item: 'holyWater', resist: 'curseResist', drain: 0.01, floor: 0.25,
+    enter: '呪われた地に入った。生命が少しずつ吸い取られていく……。', protected: '清めの水が呪いを退けている。' },
+  gale: { name: '突風', resist: 'windResist', push: 7, every: [3, 6],
+    enter: '強い風が吹き荒れている。足元に気をつけろ。' },
+};
+const SZ = [[[4, 7], 0.3], [[2, 3], 0.4], [[1, 1], 0.3]];
+FLOORS.splice(FLOORS.findIndex(f => f.id === 4), 1,
+  {
+    id: 4, depth: 4,
+    name: '第4層 凍てつく峡谷',
+    description: '氷に閉ざされた深い峡谷。吹雪の吹き荒れる一帯では体が冷えて動きが鈍る（火酒か寒さへの耐性で防げる）。',
+    closeHours: 480,
+    generator: 'openField', theme: 'ice', genOpt: { rows: 75, cols: 75, cliffs: 14, cliffRad: 3, props: 0.025, groups: 30, rifts: 3, zones: [['blizzard', 0.6]], start: 'south' },
+    next: 5, prev: 3, riftPortalSpawnRate: 0.35,
+    regions: {
+      main: { name: '氷の峡谷', sizes: SZ, monsters: [['frost_wolf', 3], ['snow_ape', 3], ['ice_beetle', 2], ['frost_wraith', 1.5], ['ice_golem', 1], ['yeti', 1], ['frost_mage', 1.2], ['frost_giant', 0.02, 'rare']] },
+      blizzard: { name: '吹雪の谷', hazard: 'chill', sizes: SZ, monsters: [['frost_wolf', 2], ['yeti', 2], ['ice_golem', 1.5], ['frost_wraith', 2], ['frost_giant', 0.04, 'rare']] },
+    },
+    lighting: { mode: 'night', ambient: 0xc8d8f0, ambientIntensity: 3.0, fog: 0x8a9ab8, zenith: 0x3a4a6a, sight: 46, moon: 1.6, stars: false, torchColor: 0xffc890, snow: true },
+  },
+  {
+    id: 5, depth: 5,
+    name: '第5層 灼熱の坑道',
+    description: '溶岩の流れる古い坑道。溶岩の上は大やけどする（耐火の軟膏か熱への耐性で抑えられる）。',
+    closeHours: 600,
+    generator: 'openField', theme: 'lava', genOpt: { rows: 71, cols: 71, cliffs: 22, cliffRad: 3.2, props: 0.03, hazard: 'L', hazardBlobs: 26, groups: 30, rifts: 3, start: 'north' },
+    next: 6, prev: 4, riftPortalSpawnRate: 0.35,
+    regions: {
+      main: { name: '灼熱の坑道', hazard: 'heat', sizes: SZ, monsters: [['fire_imp', 3], ['salamander', 3], ['flame_spirit', 1.5], ['dwarf_wraith', 2], ['hellhound', 1.5], ['magma_golem', 1], ['lava_worm', 1], ['lava_drake', 0.02, 'rare']] },
+    },
+    lighting: { ambient: 0xffb08a, ambientIntensity: 3.4, fog: 0x2a1008, torchColor: 0xff8a3a },
+  },
+  {
+    id: 6, depth: 6,
+    name: '第6層 沈んだ王都',
+    description: '迷宮に呑まれた古い王都の廃墟。呪われた区画では命が少しずつ吸い取られる（清めの水か呪いへの耐性で防げる）。',
+    closeHours: 720,
+    generator: 'openField', theme: 'ruin', genOpt: { rows: 79, cols: 79, cliffs: 30, cliffRad: 2.2, props: 0.05, groups: 32, rifts: 3, zones: [['cursed', 0.58]], start: 'west' },
+    next: 7, prev: 5, riftPortalSpawnRate: 0.35,
+    regions: {
+      main: { name: '王都の廃墟', sizes: SZ, monsters: [['fallen_knight', 3], ['royal_archer', 2], ['cursed_hound', 2.5], ['gargoyle', 1.2], ['shadow', 1], ['lich', 0.8], ['ghost_king', 0.015, 'rare']] },
+      cursed: { name: '呪われた区画', hazard: 'curse', sizes: SZ, monsters: [['shadow', 2], ['lich', 1.5], ['cursed_hound', 2], ['fallen_knight', 1], ['ghost_king', 0.03, 'rare']] },
+    },
+    lighting: { mode: 'night', ambient: 0xb0a4cc, ambientIntensity: 3.4, fog: 0x2a2238, zenith: 0x0a0618, sight: 44, moon: 1.2, stars: true, torches: true, torchColor: 0xb07cff },
+  },
+  {
+    id: 7, depth: 7,
+    name: '第7層 天空の庭園',
+    description: '雲の上に浮かぶ庭園。突風の吹く一帯では体ごと押し流される（風への耐性で防げる）。いまのところ最も深い階層。',
+    closeHours: 840,
+    generator: 'openField', theme: 'sky', genOpt: { rows: 79, cols: 79, cliffs: 18, cliffRad: 3.5, props: 0.03, groups: 32, rifts: 3, zones: [['gale', 0.55]], start: 'east', noNext: true },
+    next: null, prev: 6, riftPortalSpawnRate: 0.35,
+    regions: {
+      main: { name: '天空の庭園', sizes: SZ, monsters: [['harpy', 3], ['sky_knight', 2.5], ['cloud_golem', 1.5], ['griffon', 1], ['storm_spirit', 1], ['treant', 1.2], ['sky_dragon', 0.01, 'rare']] },
+      gale: { name: '風の回廊', hazard: 'gale', sizes: SZ, monsters: [['harpy', 3], ['griffon', 1.5], ['storm_spirit', 1.5], ['sky_dragon', 0.02, 'rare']] },
+    },
+    lighting: { mode: 'night', ambient: 0xe8f0ff, ambientIntensity: 3.4, fog: 0xa8c8e8, zenith: 0x4a8ad8, sight: 70, moon: 2.0, stars: false, torchColor: 0xffe8b0 },
+  },
+);
+// 第1層・第3層にも亀裂が現れる
+FLOORS.find(f => f.id === 1).riftPortalSpawnRate = 0.2;
+FLOORS.find(f => f.id === 3).riftPortalSpawnRate = 0.3;
+Object.assign(RAIDERS.byDepth, { 4: { chance: 0.15, party: [2, 4] }, 5: { chance: 0.12, party: [3, 4] }, 6: { chance: 0.1, party: [3, 5] }, 7: { chance: 0.08, party: [3, 5] } });
+
+// ------------------------------------------------------------------ 次元の亀裂（深さ × 種類）
+// 階層に現れた亀裂は、その深さの亀裂のどれかにつながる（入るまでどれかはわからない）。中では時間が止まる。
+// 亀裂の主（X）を倒すと「踏破」。宝物庫には宝箱（Q）がある
+export const RIFT_KINDS = {
+  arena: { name: '闘技場', desc: '円形の闘技場。亀裂の主が待ち構えている。', weight: 3,
+    lighting: { ambient: 0xa86a98, ambientIntensity: 3.2, fog: 0x1a0a16, torchColor: 0xff5ad8 } },
+  halls: { name: '連なる広間', desc: '広間が奥へと連なる。奥ほど敵が多い。', weight: 3,
+    lighting: { ambient: 0x8a7ab8, ambientIntensity: 3.0, fog: 0x100a1c, torchColor: 0xb08cff } },
+  maze: { name: '闇の迷い路', desc: '真っ暗な迷路。どこから襲われるかわからない。', weight: 2, dark: true,
+    lighting: { ambient: 0x2a2a4a, ambientIntensity: 0.9, fog: 0x000000, torchColor: 0x9ab8ff, fogNear: 2, fogFar: 15 } },
+  vault: { name: '宝物庫', desc: '宝箱がいくつも眠る部屋。番人がいる。', weight: 1.2,
+    lighting: { ambient: 0xc8b070, ambientIntensity: 3.2, fog: 0x1a1408, torchColor: 0xffd060 } },
+  nest: { name: '巣穴', desc: '魔物がひしめく巣。奥に女王がいる。', weight: 2,
+    lighting: { ambient: 0x7a9a6a, ambientIntensity: 3.0, fog: 0x0a140a, torchColor: 0x9aff6a } },
+};
+// 深さごとの亀裂の主の候補
+export const RIFT_BOSSES = {
+  1: ['wolf', 'goblin', 'ghoul', 'gnome'],
+  2: ['moon_bear', 'saber_tiger', 'werewolf', 'death_fiend', 'golem', 'sandworm', 'hobgoblin', 'dullahan'],
+  3: ['owlbear', 'half_troll', 'cannibal_tree', 'dryad', 'orc_warrior', 'dullahan'],
+  4: ['yeti', 'ice_golem', 'frost_wolf'],
+  5: ['magma_golem', 'hellhound', 'salamander'],
+  6: ['fallen_knight', 'gargoyle', 'lich'],
+  7: ['griffon', 'treant', 'storm_spirit', 'harpy'],
+};
+export const RIFT_BASE_ID = 200;
+export const riftFloorId = (depth, kind) => RIFT_BASE_ID + depth * 10 + Object.keys(RIFT_KINDS).indexOf(kind);
+// その深さの普通の魔物（亀裂の中に出る）
+function depthMonsters(depth) {
+  const out = new Map();
+  for (const f of FLOORS) {
+    if (f.depth !== depth || f.isSpecialRift || f.test || !f.regions) continue;
+    for (const r of Object.values(f.regions)) for (const [id, w, rare] of r.monsters ?? []) if (!rare && !MONSTERS[id].human) out.set(id, (out.get(id) ?? 0) + w);
+  }
+  return [...out.entries()];
+}
+for (let depth = 1; depth <= 7; depth++) {
+  const mons = depthMonsters(depth);
+  Object.entries(RIFT_KINDS).forEach(([kind, K], k) => {
+    const bosses = RIFT_BOSSES[depth];
+    FLOORS.push({
+      id: RIFT_BASE_ID + depth * 10 + k, depth, riftKind: kind,
+      name: `次元の亀裂（${K.name}）`, description: K.desc,
+      isSpecialRift: true, timeMode: 'stopped',
+      generator: 'riftRoom', genOpt: { layout: kind }, theme: 'rift',
+      nextPortalSpawnRate: 0, prevPortalSpawnRate: 0, riftPortalSpawnRate: 0,
+      regions: { main: { name: `次元の亀裂（${K.name}）`, group: kind === 'nest' ? [2, 4] : kind === 'halls' ? [2, 3] : [1, 2], monsters: mons } },
+      bossPool: bosses, bossMonster: 'X',
+      gradeUp: 1,
+      lighting: K.lighting, dark: !!K.dark,
+    });
+  });
+}
+// 階層の深さに合った亀裂を 1 つ選ぶ
+export function pickRift(depth, rnd = Math.random) {
+  const d = Math.max(1, Math.min(7, depth));
+  const list = Object.entries(RIFT_KINDS);
+  let x = rnd() * list.reduce((s, [, K]) => s + K.weight, 0);
+  for (const [kind, K] of list) if ((x -= K.weight) <= 0) return riftFloorId(d, kind);
+  return riftFloorId(d, 'arena');
+}
+// 宝物庫の宝箱の中身（深さで良くなる）
+export const CHEST = {
+  stones: [3, 7],                                // 魔石の数（亀裂の深さの魔物の等級 + 0〜1 等級上）
+  potion: 0.5, hiPotion: 0.15,
+  mats: [['jeweled_ring', 0.3], ['gold_emblem', 0.12], ['ancient_orb', 0.04], ['star_iron', 0.05]],
+  accessory: 0.12,                               // 装身具（まだ持っていない物から）
+};
+
+// ------------------------------------------------------------------ 装備・道具の追加
+HUB.weapons.push(
+  { name: '黒鋼の大剣', price: 800, attackBonus: 26, needDepth: 3 },
+  { name: 'ミスリルの大剣', price: 1800, attackBonus: 42, needDepth: 4 },
+  { name: '竜骨の大剣', price: 4000, attackBonus: 62, needDepth: 5 },
+  { name: '精霊銀の大剣', price: 9000, attackBonus: 88, needDepth: 6 },
+  { name: '星鉄の大剣', price: 20000, attackBonus: 120, needDepth: 7 },
+);
+HUB.armors.push(
+  { name: '鱗の鎧', price: 750, hpBonus: 80, damageTakenMultiplier: 0.8, needDepth: 3 },
+  { name: '板金鎧', price: 1700, hpBonus: 125, damageTakenMultiplier: 0.76, needDepth: 4 },
+  { name: 'ミスリルの鎖鎧', price: 3800, hpBonus: 180, damageTakenMultiplier: 0.72, needDepth: 5 },
+  { name: '竜鱗の鎧', price: 8500, hpBonus: 250, damageTakenMultiplier: 0.68, needDepth: 6 },
+  { name: '星鋼の鎧', price: 19000, hpBonus: 340, damageTakenMultiplier: 0.64, needDepth: 7 },
+);
+Object.assign(HUB, {
+  hiPotion: { name: '上級回復薬', description: '最大 HP をすべて回復する。回復薬を切らしたときに使う。', price: 150, heal: 1.0, max: 2, needDepth: 3 },
+  // 危険な場所の対策の道具（危険な場所に入ると自動で使い、その中にいる間 hours 時間（ゲーム内）効く）
+  warmDrink: { name: '火酒', description: '吹雪の中に入ると自動で飲み、12 時間（ゲーム内）体を温める。', price: 60, max: 5, hours: 12, needDepth: 4 },
+  fireSalve: { name: '耐火の軟膏', description: '溶岩の熱気の中に入ると自動で塗り、12 時間（ゲーム内）熱を 4 分の 1 に抑える。', price: 120, max: 5, hours: 12, needDepth: 5 },
+  holyWater: { name: '清めの水', description: '呪われた地に入ると自動で振りかけ、12 時間（ゲーム内）呪いを退ける。', price: 180, max: 5, hours: 12, needDepth: 6 },
+  accessorySlots: 2,
+});
+// 装身具（2 つまで身に着けられる。効果の書き方はパッシブと同じ）。inShop：商店で売る（needDepth まで到達すると並ぶ）。それ以外は宝箱・亀裂の主から
+export const ACCESSORIES = {
+  ring_power: { name: '力の指輪', description: '攻撃力 +8。', price: 600, inShop: true, attackFlat: 8 },
+  ring_life: { name: '命の指輪', description: '最大HP +40。', price: 600, inShop: true, hpFlat: 40 },
+  charm_stamina: { name: '持久の護符', description: 'スタミナの回復 +30%。', price: 500, inShop: true, staminaRegenMultiplier: 1.3 },
+  boots_swift: { name: '疾風の長靴', description: '移動速度 +8%。', price: 900, inShop: true, needDepth: 2, moveSpeedMultiplier: 1.08 },
+  amulet_guard: { name: '守りの護符', description: '受けるダメージ -8%。', price: 1200, inShop: true, needDepth: 3, damageTakenMultiplier: 0.92 },
+  ring_crit: { name: '鷹の目の指輪', description: '会心率 +7%。', price: 1400, inShop: true, needDepth: 3, critBonus: 0.07 },
+  lantern_fairy: { name: '妖精のランタン', description: '暗闇でも少し先まで見える。', price: 1500, inShop: true, needDepth: 2, darkSight: true },
+  talisman_cold: { name: '雪除けの護符', description: '寒さに強くなる（吹雪の中でも弱らない）。', price: 1600, inShop: true, needDepth: 4, coldResist: true },
+  talisman_fire: { name: '火除けの護符', description: '熱に強くなる（溶岩の熱を 4 分の 1 に抑える）。', price: 2600, inShop: true, needDepth: 5, heatResist: true },
+  talisman_holy: { name: '聖印', description: '呪いに強くなる（呪われた地で HP が削られない）。', price: 3600, inShop: true, needDepth: 6, curseResist: true },
+  cloak_wind: { name: '風切りの外套', description: '突風に押されなくなる。', price: 4800, inShop: true, needDepth: 7, windResist: true },
+  ring_reach: { name: '長腕の指輪', description: '攻撃の届く距離 +0.4m。', price: 2000, reach: 0.4 },
+  band_regen: { name: '再生の腕輪', description: '毎秒、最大HP の 0.3% を回復する。', price: 3000, hpRegen: 0.003 },
+  fang_vamp: { name: '吸血の牙', description: '与えたダメージの 3% だけ HP を回復する。', price: 2500, lifeSteal: 0.03 },
+  gauntlet_ogre: { name: '鬼の籠手', description: '近接攻撃のダメージ +12%。', price: 3500, meleeDamageMultiplier: 1.12 },
+  soul_gem: { name: '魂の宝珠', description: '魂の器 +1。', price: 6000, capacityBonus: 1 },
+  crown_king: { name: '亡国の王冠', description: '攻撃力 +20、最大HP +60。', price: 8000, attackFlat: 20, hpFlat: 60 },
+};
+// 魂の器はレベルでも大きくなる（capacityEvery レベルごとに +1）
+export const SOUL = { capacityEvery: 3 };
+Object.assign(NEW_GAME, {
+  hiPotions: 0, warmDrink: 0, fireSalve: 0, holyWater: 0,
+  accessories: [],     // 持っている装身具 ID
+  equipped: [],        // 身に着けている装身具 ID（最大 HUB.accessorySlots）
+  achievements: {},    // 解除した実績 { id: 解除した周期 }
+  riftClears: 0, riftKinds: {}, chests: 0, bossKills: 0, goldEarned: 0, crafts: 0,
+  temper: 0, ward: 0,
+});
+RECIPES.push(
+  { id: 'warmDrink', name: '火酒', makes: 'warmDrink', needs: { animal_fat: 1, frost_crystal: 1 }, desc: '霜の結晶で冷やし固めた獣脂を酒に溶かす。吹雪に備える。' },
+  { id: 'fireSalve', name: '耐火の軟膏', makes: 'fireSalve', needs: { salamander_scale: 1, tree_sap: 1 }, desc: '火蜥蜴の鱗を樹液で練る。溶岩の熱を防ぐ。' },
+  { id: 'holyWater', name: '清めの水', makes: 'holyWater', needs: { glow_moss: 2, spirit_shard: 1 }, desc: '光苔と霊のかけらで水を清める。呪いを退ける。' },
+  { id: 'temper', name: '溶岩で焼き入れ', makes: 'temper', stat: 'attack', needs: { magma_core: 2, ore_chunk: 2 }, max: 5, bonus: 8, desc: '溶岩の核の熱で刃を焼き入れる。攻撃力 +8（5 回まで）。' },
+  { id: 'ward', name: '騎士の紋章を縫い込む', makes: 'ward', stat: 'hp', needs: { knight_crest: 2, frost_crystal: 2 }, max: 5, bonus: 25, desc: '騎士の紋章の加護を防具に移す。最大 HP +25（5 回まで）。' },
+);
+LORE.push(
+  { id: 'lore_fourth', title: '凍てつく峡谷', price: 300, unlock: { deepest: 4 },
+    text: '第4層は氷に閉ざされた峡谷である。吹雪の吹き荒れる谷では体が冷え、息が続かず足も鈍る。' +
+          '火酒を持っていけば、吹雪に入ったとき自動で飲んで体を温められる。寒さに強い精髄や雪除けの護符があれば、それも要らない。' },
+  { id: 'lore_fifth', title: '灼熱の坑道', price: 500, unlock: { deepest: 5 },
+    text: '第5層には溶岩が流れている。溶岩の上に立てば、どんな蛮族でも数秒で焼け死ぬ。耐火の軟膏か、熱に強い精髄・護符で熱を抑えよ。' +
+          'まれに溶岩竜が現れる。その精髄は竜の鱗を体に宿すという。' },
+  { id: 'lore_sixth', title: '沈んだ王都', price: 800, unlock: { deepest: 6 },
+    text: '第6層は迷宮に呑まれた王都の廃墟。呪われた区画では、命が少しずつ吸い取られていく。清めの水か聖印で呪いを退けよ。' +
+          '影やリッチの霊体には剣が効かない。精髄の技か、霊触の力が要る。' },
+  { id: 'lore_seventh', title: '天空の庭園', price: 1200, unlock: { deepest: 7 },
+    text: '第7層は雲の上に浮かぶ庭園。風の回廊では突風に体ごと押し流される。風切りの外套があれば踏みとどまれる。' +
+          '空を統べる天竜は、ここで最も強い存在だという。' },
+  { id: 'lore_rifts', title: '亀裂の種類', price: 400, unlock: { riftClears: 3 },
+    text: '次元の亀裂は入るまで中がわからない。闘技場・連なる広間・闇の迷い路・宝物庫・巣穴の五つが知られている。' +
+          '宝物庫の宝箱には、装身具や貴重な宝が眠っていることがある。どの亀裂も、主を倒せば踏破となる。' },
+  { id: 'lore_accessory', title: '装身具', price: 200,
+    text: '指輪や護符は二つまで身に着けられる。商店に並ぶ物のほか、亀裂の宝箱や主からしか手に入らない品もある（魂の宝珠は魂の器を広げる）。' },
+);
+
+// ------------------------------------------------------------------ 実績
+// type: kills（倒した魔物の合計）/ species（倒した魔物の種類）/ killsOf（ids のどれかを n 体）/ deepest（到達した深さ）/
+//   essences（吸収した精髄の数）/ riftClears（亀裂の踏破）/ riftKinds（踏破した亀裂の種類）/ chests（開けた宝箱）/ bossKills（亀裂の主）/
+//   goldEarned（稼いだゴールドの合計）/ level / crafts（工房で作った回数）/ runs（探索の回数）/ weapon・armor（装備の段階）/ accessories（集めた装身具）/
+//   lore（読んだ古文書）/ capacity（魂の器）
+// reward: 解除したときにもらえるゴールド
+const RAIDER_IDS = ['raider_sword', 'raider_archer', 'raider_dwarf', 'raider_boss'];
+export const ACHIEVEMENTS = [
+  { id: 'kill10', name: '駆け出しの狩人', desc: '魔物を 10 体倒す', type: 'kills', n: 10, reward: 30 },
+  { id: 'kill100', name: '一人前の狩人', desc: '魔物を 100 体倒す', type: 'kills', n: 100, reward: 150 },
+  { id: 'kill500', name: '熟練の狩人', desc: '魔物を 500 体倒す', type: 'kills', n: 500, reward: 600 },
+  { id: 'kill2000', name: '魔物殺し', desc: '魔物を 2000 体倒す', type: 'kills', n: 2000, reward: 2500 },
+  { id: 'kill5000', name: '迷宮の災厄', desc: '魔物を 5000 体倒す', type: 'kills', n: 5000, reward: 8000 },
+  { id: 'species5', name: '魔物図鑑・初版', desc: '5 種類の魔物を倒す', type: 'species', n: 5, reward: 50 },
+  { id: 'species15', name: '魔物図鑑・増補', desc: '15 種類の魔物を倒す', type: 'species', n: 15, reward: 200 },
+  { id: 'species30', name: '魔物学者', desc: '30 種類の魔物を倒す', type: 'species', n: 30, reward: 800 },
+  { id: 'species50', name: '魔物博士', desc: '50 種類の魔物を倒す', type: 'species', n: 50, reward: 3000 },
+  { id: 'species70', name: '生ける図鑑', desc: '70 種類の魔物を倒す', type: 'species', n: 70, reward: 9000 },
+  { id: 'depth2', name: '第2層へ', desc: '第2層に到達する', type: 'deepest', n: 2, reward: 50 },
+  { id: 'depth3', name: '巡礼者', desc: '第3層に到達する', type: 'deepest', n: 3, reward: 150 },
+  { id: 'depth4', name: '氷の峡谷へ', desc: '第4層に到達する', type: 'deepest', n: 4, reward: 400 },
+  { id: 'depth5', name: '灼熱を越えて', desc: '第5層に到達する', type: 'deepest', n: 5, reward: 900 },
+  { id: 'depth6', name: '王都の探索者', desc: '第6層に到達する', type: 'deepest', n: 6, reward: 2000 },
+  { id: 'depth7', name: '天空に至る者', desc: '第7層に到達する', type: 'deepest', n: 7, reward: 5000 },
+  { id: 'ess1', name: '魂の目覚め', desc: '精髄を 1 つ吸収する', type: 'essences', n: 1, reward: 50 },
+  { id: 'ess3', name: '魂の器を満たす', desc: '精髄を 3 つ吸収する', type: 'essences', n: 3, reward: 200 },
+  { id: 'ess6', name: '精髄使い', desc: '精髄を 6 つ吸収する', type: 'essences', n: 6, reward: 1000 },
+  { id: 'cap10', name: '広がる魂', desc: '魂の器を 10 にする', type: 'capacity', n: 10, reward: 800 },
+  { id: 'rift1', name: '亀裂を越えて', desc: '次元の亀裂を 1 回踏破する（亀裂の主を倒す）', type: 'riftClears', n: 1, reward: 100 },
+  { id: 'rift10', name: '亀裂狩り', desc: '次元の亀裂を 10 回踏破する', type: 'riftClears', n: 10, reward: 1000 },
+  { id: 'rift30', name: '次元を渡る者', desc: '次元の亀裂を 30 回踏破する', type: 'riftClears', n: 30, reward: 4000 },
+  { id: 'riftAll', name: '亀裂の全貌', desc: '五種類すべての亀裂を踏破する', type: 'riftKinds', n: 5, reward: 1500 },
+  { id: 'chest1', name: '宝探し', desc: '宝箱を 1 つ開ける', type: 'chests', n: 1, reward: 50 },
+  { id: 'chest20', name: '宝物庫荒らし', desc: '宝箱を 20 個開ける', type: 'chests', n: 20, reward: 800 },
+  { id: 'boss5', name: '主殺し', desc: '亀裂の主を 5 体倒す', type: 'bossKills', n: 5, reward: 500 },
+  { id: 'raider1', name: '返り討ち', desc: '略奪者を 1 人倒す', type: 'killsOf', ids: RAIDER_IDS, n: 1, reward: 80 },
+  { id: 'raider20', name: '略奪者狩り', desc: '略奪者を 20 人倒す', type: 'killsOf', ids: RAIDER_IDS, n: 20, reward: 800 },
+  { id: 'orcLord', name: '災厄を討つ', desc: 'オークロードを倒す', type: 'killsOf', ids: ['orc_lord'], n: 1, reward: 3000 },
+  { id: 'frostGiant', name: '巨人殺し', desc: '霜の巨人を倒す', type: 'killsOf', ids: ['frost_giant'], n: 1, reward: 2000 },
+  { id: 'lavaDrake', name: '竜殺し', desc: '溶岩竜を倒す', type: 'killsOf', ids: ['lava_drake'], n: 1, reward: 5000 },
+  { id: 'ghostKing', name: '亡国の終わり', desc: '亡霊王を倒す', type: 'killsOf', ids: ['ghost_king'], n: 1, reward: 8000 },
+  { id: 'skyDragon', name: '天を落とす者', desc: '天竜を倒す', type: 'killsOf', ids: ['sky_dragon'], n: 1, reward: 20000 },
+  { id: 'abyss4', name: '深淵を覗く者', desc: '深淵の魔物を 4 種類すべて倒す', type: 'speciesOf', ids: ['abyss_goblin', 'abyss_ghoul', 'abyss_gnome', 'abyss_wolf'], n: 4, reward: 1500 },
+  { id: 'gold1k', name: '小銭稼ぎ', desc: '合計 1,000 ゴールド稼ぐ', type: 'goldEarned', n: 1000, reward: 50 },
+  { id: 'gold10k', name: '商売上手', desc: '合計 10,000 ゴールド稼ぐ', type: 'goldEarned', n: 10000, reward: 500 },
+  { id: 'gold100k', name: '大富豪', desc: '合計 100,000 ゴールド稼ぐ', type: 'goldEarned', n: 100000, reward: 5000 },
+  { id: 'lv5', name: '成長', desc: 'レベル 5 になる', type: 'level', n: 5, reward: 100 },
+  { id: 'lv15', name: '歴戦', desc: 'レベル 15 になる', type: 'level', n: 15, reward: 800 },
+  { id: 'lv30', name: '英雄', desc: 'レベル 30 になる', type: 'level', n: 30, reward: 5000 },
+  { id: 'craft5', name: '工房の常連', desc: '工房で 5 回作る', type: 'crafts', n: 5, reward: 80 },
+  { id: 'craft30', name: '職人', desc: '工房で 30 回作る', type: 'crafts', n: 30, reward: 600 },
+  { id: 'runs10', name: '迷宮通い', desc: '迷宮に 10 回出発する', type: 'runs', n: 10, reward: 150 },
+  { id: 'runs50', name: '迷宮暮らし', desc: '迷宮に 50 回出発する', type: 'runs', n: 50, reward: 1000 },
+  { id: 'weapon4', name: '名剣を手に', desc: '武器を黒鋼の大剣以上にする', type: 'weapon', n: 3, reward: 300 },
+  { id: 'weapon8', name: '星を断つ剣', desc: '武器を星鉄の大剣にする', type: 'weapon', n: 7, reward: 10000 },
+  { id: 'armor4', name: '堅牢', desc: '防具を鱗の鎧以上にする', type: 'armor', n: 3, reward: 300 },
+  { id: 'armor8', name: '不落の鎧', desc: '防具を星鋼の鎧にする', type: 'armor', n: 7, reward: 10000 },
+  { id: 'acc3', name: '装身具集め', desc: '装身具を 3 つ集める', type: 'accessories', n: 3, reward: 300 },
+  { id: 'acc10', name: '宝飾の収集家', desc: '装身具を 10 個集める', type: 'accessories', n: 10, reward: 3000 },
+  { id: 'lore5', name: '古文書の読み手', desc: '古文書を 5 冊読む', type: 'lore', n: 5, reward: 150 },
+  { id: 'lore15', name: '迷宮の学者', desc: '古文書を 15 冊読む', type: 'lore', n: 15, reward: 1500 },
+];
+// 実績の進み具合（今の値）
+export function achievementValue(s, a) {
+  const kills = s.kills ?? {};
+  const monsterIds = Object.keys(kills).filter(id => !MONSTERS[id]?.human && kills[id] > 0);
+  switch (a.type) {
+    case 'kills': return monsterIds.reduce((n, id) => n + kills[id], 0);
+    case 'species': return monsterIds.length;
+    case 'killsOf': return a.ids.reduce((n, id) => n + (kills[id] ?? 0), 0);
+    case 'speciesOf': return a.ids.filter(id => (kills[id] ?? 0) > 0).length;
+    case 'deepest': return s.deepest ?? 1;
+    case 'essences': return (s.absorbed ?? []).length;
+    case 'capacity': return soulCapacity(s);
+    case 'riftClears': return s.riftClears ?? 0;
+    case 'riftKinds': return Object.keys(s.riftKinds ?? {}).length;
+    case 'chests': return s.chests ?? 0;
+    case 'bossKills': return s.bossKills ?? 0;
+    case 'goldEarned': return s.goldEarned ?? 0;
+    case 'level': return s.level ?? 1;
+    case 'crafts': return s.crafts ?? 0;
+    case 'runs': return s.runs ?? 0;
+    case 'weapon': return s.weaponLevel ?? 0;
+    case 'armor': return s.armorLevel ?? 0;
+    case 'accessories': return (s.accessories ?? []).length;
+    case 'lore': return (s.lore ?? []).length;
+    default: return 0;
+  }
+}
+// 新しく条件を満たした実績を解除してゴールドを渡す。解除した実績の一覧を返す
+export function checkAchievements(s) {
+  s.achievements ??= {};
+  const got = [];
+  for (const a of ACHIEVEMENTS) {
+    if (s.achievements[a.id]) continue;
+    if (achievementValue(s, a) >= a.n) {
+      s.achievements[a.id] = s.cycle ?? 1;
+      s.gold = (s.gold ?? 0) + a.reward;
+      got.push(a);
+    }
+  }
+  return got;
+}
+// 魂の器：種族の基本 + レベル + 精髄・装身具のボーナス
+export function soulCapacity(s) {
+  const race = RACES[s.race ?? 'barbarian'];
+  const bonus = [...(s.absorbed ?? []).map(id => PASSIVES[ESSENCES[id]?.passiveSkill]), ...(s.equipped ?? []).map(id => ACCESSORIES[id])]
+    .reduce((n, e) => n + (e?.capacityBonus ?? 0), 0);
+  return race.soulCapacity + Math.floor(((s.level ?? 1) - 1) / SOUL.capacityEvery) + bonus;
+}
